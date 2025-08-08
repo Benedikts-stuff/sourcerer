@@ -1,0 +1,304 @@
+# === Smart Knowledge Snippet Collector (Single-DB + Hierarchische Tags) ===
+# Funktionen:
+# - Eine zentrale SQLite-DB (knowledge.db)
+# - Hierarchische Tags (z. B. "Strategy/AI/Healthcare")
+# - Tag-Baum in der Sidebar mit Counts
+# - Auswahl eines aktiven Tags (Filter + Standard für neue Einträge)
+# - Tabellen-View mit gekürzter, gut lesbarer Summary/Highlights
+# - Suche (Keyword, Datum), Export nach Excel (gesamt/aktueller Filter)
+
+import os
+import sqlite3
+import json
+import datetime as dt
+from typing import Dict, List, Tuple
+
+import pandas as pd
+import streamlit as st
+from st_aggrid import AgGrid, GridOptionsBuilder, GridUpdateMode, JsCode
+
+# ====== Einstellungen ======
+ROOT_DIR = os.path.abspath("knowledge_store")
+DB_PATH = os.path.join(ROOT_DIR, "knowledge.db")
+ACTIVE_TAG_FILE = os.path.join(ROOT_DIR, "active_tag.json")
+
+os.makedirs(ROOT_DIR, exist_ok=True)
+
+DB_SCHEMA = '''
+CREATE TABLE IF NOT EXISTS snippets (
+    id INTEGER PRIMARY KEY,
+    url TEXT,
+    title TEXT,
+    highlight TEXT,
+    summary TEXT,
+    tag_path TEXT,       -- hierarchischer Haupt-Tag, z. B. "Strategy/AI/Healthcare"
+    tags TEXT,           -- optionale zusätzliche, kommagetrennte Tags
+    created TIMESTAMP
+)
+'''
+
+# ====== DB Helpers ======
+def save_active_tag(tag: str):
+    with open(ACTIVE_TAG_FILE, "w") as f:
+        json.dump({"active_tag": tag}, f)
+
+def get_conn():
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute(DB_SCHEMA)
+    conn.commit()
+    return conn
+
+
+def load_df(conn) -> pd.DataFrame:
+    try:
+        df = pd.read_sql_query(
+            "SELECT id, title, url, highlight, summary, tag_path, tags, created FROM snippets ORDER BY created DESC",
+            conn,
+        )
+    except Exception:
+        df = pd.DataFrame(columns=["id","title","url","highlight","summary","tag_path","tags","created"])
+    return df
+
+
+def insert_snippet(conn, url: str, title: str, highlight: str, summary: str, tag_path: str, tags: str):
+    conn.execute(
+        "INSERT INTO snippets (url, title, highlight, summary, tag_path, tags, created) VALUES (?,?,?,?,?,?,?)",
+        (url, title, highlight, summary, tag_path, tags, dt.datetime.now()),
+    )
+    conn.commit()
+
+# ====== Tag-Baum ======
+
+def build_tag_tree(paths: List[str]) -> Dict:
+    tree: Dict = {}
+    for p in [x for x in paths if x]:
+        parts = [s for s in p.split('/') if s]
+        node = tree
+        for part in parts:
+            node = node.setdefault(part, {})
+    return tree
+
+
+def collect_path_counts(df: pd.DataFrame) -> Dict[str, int]:
+    counts: Dict[str,int] = {}
+    for p in df.get('tag_path', pd.Series(dtype=str)).fillna(''):
+        if not p:
+            counts['(ohne Tag)'] = counts.get('(ohne Tag)', 0) + 1
+            continue
+        parts = [s for s in p.split('/') if s]
+        # kumulative Pfade zählen (Root/Root/Sub)
+        acc = []
+        for part in parts:
+            acc.append(part)
+            key = '/'.join(acc)
+            counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def list_all_paths(tree: Dict) -> List[str]:
+    res: List[str] = []
+    def dfs(prefix: List[str], node: Dict):
+        if not node:
+            return
+        for k, v in node.items():
+            path = '/'.join(prefix + [k])
+            res.append(path)
+            dfs(prefix + [k], v)
+    dfs([], tree)
+    return sorted(res)
+
+
+def render_tree_markdown(tree: Dict, counts: Dict[str,int], level: int = 0) -> str:
+    lines = []
+    def _rec(n: Dict, prefix: List[str], depth: int):
+        for name, child in sorted(n.items()):
+            path = '/'.join(prefix + [name])
+            cnt = counts.get(path, 0)
+            lines.append(('    ' * depth) + f"- **{name}** ({cnt})")
+            _rec(child, prefix + [name], depth + 1)
+    _rec(tree, [], 0)
+    if not lines:
+        lines = ["*(noch keine Tags)*"]
+    return "\n".join(lines)
+
+# ====== UI State ======
+if 'active_tag' not in st.session_state:
+    st.session_state.active_tag = ''  # leer = alle
+
+st.set_page_config(page_title="Knowledge Snippets", layout="wide")
+st.title("🏷️ Knowledge Snippets – Tags & Übersicht")
+
+conn = get_conn()
+df_all = load_df(conn)
+
+# ====== Sidebar: Tag-Baum & Steuerung ======
+with st.sidebar:
+    st.subheader("Tag-Baum")
+
+    tree = build_tag_tree(df_all.get('tag_path', pd.Series(dtype=str)).fillna('').tolist())
+    counts = collect_path_counts(df_all)
+
+    st.markdown(render_tree_markdown(tree, counts))
+
+    all_paths = list_all_paths(tree)
+    st.markdown("---")
+    st.caption("Aktiver Tag (Filter & Standard für neue Einträge)")
+    active = st.selectbox(
+        "Tag wählen",
+        options=["(alle)"] + (["(ohne Tag)"] if '(ohne Tag)' in counts else []) + all_paths,
+        index=0,
+    )
+    st.session_state.active_tag = '' if active == '(alle)' else ('' if active == '(ohne Tag)' else active)
+    save_active_tag(st.session_state.active_tag or "")
+
+    st.markdown("---")
+    st.caption("Neuen Tag-Pfad vorschlagen (für schnelles Hinzufügen)")
+    new_tag_path = st.text_input("z. B. Strategy/AI/Healthcare")
+    if st.button("➕ Aktiven Tag auf neuen Pfad setzen", use_container_width=True) and new_tag_path.strip():
+        st.session_state.active_tag = new_tag_path.strip().strip('/')
+        st.success(f"Aktiver Tag ist jetzt: {st.session_state.active_tag}")
+        save_active_tag(st.session_state.active_tag or "")
+
+# ====== Filter, Suche, Export ======
+col_filters = st.container()
+with col_filters:
+    st.subheader("Suche & Export")
+    c1, c2, c3, c4, c5= st.columns([2,2,2,1,0.5])
+    with c1:
+        keyword = st.text_input("🔍 Stichwort in Titel/Highlight/Summary/URL")
+    with c2:
+        date_range = st.date_input("🗓️ Zeitraum", [])
+    with c3:
+        export_all = st.checkbox("Gesamte DB exportieren", value=False)
+    with c4:
+        if st.button("📤 Export Excel"):
+            # Filter anwenden (falls nicht export_all)
+            df_export = df_all.copy()
+            if not export_all:
+                if st.session_state.active_tag:
+                    df_export = df_export[df_export['tag_path'].fillna('').str.startswith(st.session_state.active_tag)]
+                if date_range and len(date_range) == 2:
+                    start = pd.to_datetime(date_range[0])
+                    end = pd.to_datetime(date_range[1]) + pd.Timedelta(days=1)
+                    df_export = df_export[(pd.to_datetime(df_export['created']) >= start) & (pd.to_datetime(df_export['created']) < end)]
+                if keyword:
+                    kw = keyword.lower()
+                    mask = (
+                        df_export['title'].fillna('').str.lower().str.contains(kw) |
+                        df_export['highlight'].fillna('').str.lower().str.contains(kw) |
+                        df_export['summary'].fillna('').str.lower().str.contains(kw) |
+                        df_export['url'].fillna('').str.lower().str.contains(kw)
+                    )
+                    df_export = df_export[mask]
+            out_path = os.path.join(ROOT_DIR, 'snippets_export.xlsx')
+            df_export.to_excel(out_path, index=False)
+            st.success(f"Export gespeichert: {out_path}")
+        with c5:
+            if st.button("↻", key="btn_refresh", use_container_width=True):
+                st.rerun()
+
+# ====== Tabellen-Ansicht ======
+
+def _short(s: str, n: int) -> str:
+    if pd.isna(s) or not s:
+        return ""
+    s = str(s)
+    return s if len(s) <= n else s[:n] + " …"
+
+# Filter anwenden
+view_df = df_all.copy()
+if st.session_state.active_tag:
+    view_df = view_df[view_df['tag_path'].fillna('').str.startswith(st.session_state.active_tag)]
+if date_range and len(date_range) == 2:
+    start = pd.to_datetime(date_range[0])
+    end = pd.to_datetime(date_range[1]) + pd.Timedelta(days=1)
+    view_df = view_df[(pd.to_datetime(view_df['created']) >= start) & (pd.to_datetime(view_df['created']) < end)]
+if keyword:
+    kw = keyword.lower()
+    mask = (
+        view_df['title'].fillna('').str.lower().str.contains(kw) |
+        view_df['highlight'].fillna('').str.lower().str.contains(kw) |
+        view_df['summary'].fillna('').str.lower().str.contains(kw) |
+        view_df['url'].fillna('').str.lower().str.contains(kw)
+    )
+    view_df = view_df[mask]
+
+# Übersichtsliste mit gekürzten Feldern
+pretty = pd.DataFrame({
+    "id": view_df.get("id", pd.Series(dtype=int)),
+    "tag": view_df.get("tag_path", pd.Series(dtype=str)).fillna(""),
+    "title": view_df.get("title", pd.Series(dtype=str)).fillna(""),
+    "url": view_df.get("url", pd.Series(dtype=str)).fillna(""),
+    "highlight": view_df.get("highlight", pd.Series(dtype=str)).fillna("").apply(lambda x: _short(x, 160)),
+    "summary": view_df.get("summary", pd.Series(dtype=str)).fillna("").apply(lambda x: _short(x, 320)),
+    "tags": view_df.get("tags", pd.Series(dtype=str)).fillna(""),
+    "created": view_df.get("created", pd.Series(dtype=str)),
+})
+
+st.markdown("### Tabellen-Ansicht")
+#st.dataframe(pretty, use_container_width=True, height=480)
+# Neue Checkbox-Spalte für Lösch-Markierung
+pretty["❌"] = False
+
+edited = st.data_editor(
+    pretty,
+    hide_index=True,
+    use_container_width=True,
+    height=480,
+    column_config={
+        "❌": st.column_config.CheckboxColumn(required=False)
+    },
+)
+
+# Lösch-Button unten rechts
+spacer, del_col = st.columns([6, 1])
+with del_col:
+    if st.button("🗑️ Löschen", use_container_width=True):
+        to_delete = edited.loc[edited["❌"] == True, "id"].tolist()
+        if not to_delete:
+            st.toast("Keine Zeilen angehakt.", icon="⚠️")
+        else:
+            conn.executemany("DELETE FROM snippets WHERE id = ?", [(int(i),) for i in to_delete])
+            conn.commit()
+            st.toast(f"{len(to_delete)} Eintrag/Einträge gelöscht.")
+            st.rerun()
+
+# ====== Detailansicht ======
+st.markdown("### Detailansicht")
+if len(view_df) > 0:
+    ids = view_df["id"].astype(int).tolist()
+    sel_id = st.selectbox("Eintrag wählen", ids)
+    row = view_df[view_df["id"] == sel_id].iloc[0]
+    with st.container(border=True):
+        st.markdown(f"**Tag:** {row.get('tag_path','')}")
+        st.markdown(f"**Titel:** {row['title']}")
+        st.markdown(f"**URL:** {row['url']}")
+        st.markdown(f"**Erstellt:** {row.get('created','')}")
+        st.markdown(f"**Zusätzliche Tags:** {row.get('tags','')}")
+        st.markdown("**Highlight**")
+        st.write(row.get('highlight',''))
+        st.markdown("**Summary**")
+        st.write(row.get('summary',''))
+else:
+    st.info("Keine Einträge für diesen Filter.")
+
+# ====== Neues Snippet manuell hinzufügen ======
+st.markdown("---")
+st.subheader("Neues Snippet hinzufügen")
+col_a, col_b = st.columns([2,1])
+with col_a:
+    url_in = st.text_input("🔗 URL")
+    title_in = st.text_input("📄 Titel")
+    highlight_in = st.text_area("🟨 Markierter Text")
+    summary_in = st.text_area("🧠 Zusammenfassung (einfügen oder später automatisch) ")
+with col_b:
+    default_tag = st.text_input("📁 Tag-Pfad", value=st.session_state.active_tag)
+    extra_tags = st.text_input("🏷️ Zusätzliche Tags (kommagetrennt)")
+    if st.button("💾 Speichern (manuell)", use_container_width=True):
+        insert_snippet(conn, url_in, title_in, highlight_in, summary_in, default_tag.strip().strip('/'), extra_tags)
+        st.success("Snippet gespeichert. Bitte aktualisieren.")
+
+# Hinweis: Die Hotkey-Integration (Strg+P) aus deinem Background-Script kann diesen DB_PATH verwenden,
+# wobei der aktive Tag hier im UI entschieden wird. Optional können wir eine kleine REST-Bridge oder
+# eine Shared-Config (z. B. JSON-Datei) bauen, damit das Background-Script den zuletzt gewählten
+# active_tag automatisch übernimmt.
