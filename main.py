@@ -236,6 +236,7 @@ pretty = pd.DataFrame({
 })
 
 st.markdown("### Tabellen-Ansicht")
+EDITABLE_COLS = ["title", "tag", "tags", "highlight", "summary", "❌"]
 #st.dataframe(pretty, use_container_width=True, height=480)
 # Neue Checkbox-Spalte für Lösch-Markierung
 pretty["❌"] = False
@@ -246,12 +247,59 @@ edited = st.data_editor(
     use_container_width=True,
     height=480,
     column_config={
+        "title": st.column_config.TextColumn("Titel"),
+        "tag": st.column_config.TextColumn("Tag-Pfad"),
+        "tags": st.column_config.TextColumn("Zusätzliche Tags (CSV)"),
+        "highlights": st.column_config.TextColumn("Highlight"),
+        "summary": st.column_config.TextColumn("Summary"),
         "❌": st.column_config.CheckboxColumn(required=False)
     },
+    disabled=[c for c in pretty.columns if c not in EDITABLE_COLS],
 )
 
 # Lösch-Button unten rechts
-spacer, del_col = st.columns([6, 1])
+spacer,save_col,del_col = st.columns([5,1,1])
+
+with save_col:
+    if st.button(":floppy_disk: Änderungen speichern", use_container_width=True, key="btn_save_edits"):
+        # Vorher/Nachher vergleichen und nur geänderte Zeilen updaten
+        before = pretty.set_index("id")
+        after  = edited.set_index("id")
+        common_ids = before.index.intersection(after.index)
+
+        updates = []
+        for _id in common_ids:
+            rb = before.loc[_id]
+            ra = after.loc[_id]
+
+            new_title = (ra.get("title") or "").strip()
+            new_tag   = (ra.get("tag") or "").strip().strip("/")        # mappt zurück auf tag_path
+            new_tags  = (ra.get("tags") or "").strip()
+            new_high  = (ra.get("highlight") or "")
+            new_sum   = (ra.get("summary") or "")
+
+            changed = (
+                new_title != (rb.get("title") or "") or
+                new_tag   != (rb.get("tag") or "")   or
+                new_tags  != (rb.get("tags") or "")  or
+                new_high  != (rb.get("highlight") or "") or
+                new_sum   != (rb.get("summary") or "")
+            )
+            if changed:
+                updates.append((_id, new_title, new_tag, new_tags, new_high, new_sum))
+
+        if updates:
+            for (_id, t, tag_path, tags_csv, high, summ) in updates:
+                conn.execute(
+                    "UPDATE snippets SET title=?, tag_path=?, tags=?, highlight=?, summary=? WHERE id=?",
+                    (t, tag_path, tags_csv, high, summ, int(_id)),
+                )
+            conn.commit()
+            st.toast(f"{len(updates)} Eintrag/Einträge aktualisiert.")
+            st.rerun()
+        else:
+            st.toast("Keine Änderungen erkannt.", icon="🤖")
+
 with del_col:
     if st.button("🗑️ Löschen", use_container_width=True):
         to_delete = edited.loc[edited["❌"] == True, "id"].tolist()

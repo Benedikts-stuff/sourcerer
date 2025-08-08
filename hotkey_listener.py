@@ -8,6 +8,16 @@ import trafilatura
 from datetime import datetime
 import re, requests
 from bs4 import BeautifulSoup
+import pyautogui
+#pyautogui.PAUSE = 0.02
+import sys
+import pygetwindow as gw
+import urllib.parse
+
+try:
+    from win10toast import ToastNotifier
+except Exception:
+    ToastNotifier = None
 
 # === Pfade / DB ===
 ROOT_DIR = os.path.abspath("knowledge_store")
@@ -20,7 +30,7 @@ USE_LLM = True  # auf True setzen und summarize_text() implementieren, wenn du w
 def build_prompt(text: str) -> str:
     prompt= f"""Du erhältst einen Artikel von einer Webseite. Viele Leute vergessen schnell worum es in dem Artikel ging da er zu lang ist.
                 Fasse den Artikel in 3 bis maximal 5 kurzen Sätzen zusammen. Gebe sonst keine weiteren Informationen oder Erklärungen. 
-                Gebe nur die Zusammenfassung zurück und nichts anderes.
+                Gebe nur die Zusammenfassung auf Deutsch zurück und nichts anderes.
                 
                 Das ist der Artikel:
                 
@@ -39,7 +49,7 @@ def summarize_text(txt: str) -> str:
                 "content": (
                     "Du bist sehr schlau und kannst daher Texte sher kurz und prägnant zusammenfassen. "
                     "Du bekommst Texte von websiten bei denen User oft vergessen worum es in dem Artikel der Seite ging "
-                    "Fasse den Text in 3 bis maximal 5 kurzen Sätzen zusammen. "
+                    "Fasse den Text in 3 bis maximal 5 kurzen Sätzen auf Deutsch zusammen. "
                 )
             },
             {
@@ -88,9 +98,19 @@ def build_title(llm_output: str) -> str:
     return chat_completion.choices[0].message.content
 
 def extract_title_from_url(url: str, llm_output=None) -> str:
+
     # 1) Roh-HTML laden
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/127.0.0.1 Safari/537.36"
+        )
+    }
+
     try:
-        html = requests.get(url, timeout=10).text
+        print("URL ", url)
+        html = requests.get(url, headers=headers, timeout=10).text
     except Exception:
         html = None
 
@@ -100,6 +120,7 @@ def extract_title_from_url(url: str, llm_output=None) -> str:
         h1 = soup.find("h1")
         if h1:
             t = h1.get_text(" ", strip=True)
+            print("Title h1", t)
             if t:
                 return t
 
@@ -107,6 +128,7 @@ def extract_title_from_url(url: str, llm_output=None) -> str:
         if soup.title and soup.title.string:
             t = soup.title.string.strip()
             if t:
+                print("Title <>", t)
                 return t
         # 4) Fallback: URL selbst
         if llm_output:
@@ -150,34 +172,56 @@ def read_active_tag() -> str:
     except Exception:
         return ""
 
+def copy_selection() -> str:
+    if sys.platform == "darwin":
+        pyautogui.hotkey("command", "c")
+    else:
+        pyautogui.hotkey("ctrl", "c")
+    time.sleep(0.05)
+    return (pyperclip.paste() or "").strip()
+
+def make_highlight_link(url: str, highlight: str) -> str:
+    frag = urllib.parse.quote(highlight)
+    return f"{url}#:~:text={frag}"
+
 # === macOS: aktive Browser-URL holen (Chrome & Safari) ===
 def get_active_url() -> str:
-    scripts = [
-        # Google Chrome
-        r'''
-        tell application "Google Chrome"
-            if (count of windows) > 0 and (count of tabs of front window) > 0 then
-                return URL of active tab of front window
-            end if
-        end tell
-        ''',
-        # Safari
-        r'''
-        tell application "Safari"
-            if (count of windows) > 0 then
-                return URL of current tab of front window
-            end if
-        end tell
-        '''
-    ]
-    for scpt in scripts:
-        try:
-            out = subprocess.check_output(["osascript", "-e", scpt], text=True).strip()
-            if out and out.startswith("http"):
-                return out
-        except subprocess.CalledProcessError:
-            pass
-    return ""
+
+    if sys.platform == "darwin":
+        scripts = [
+            # Google Chrome
+            r'''
+            tell application "Google Chrome"
+                if (count of windows) > 0 and (count of tabs of front window) > 0 then
+                    return URL of active tab of front window
+                end if
+            end tell
+            ''',
+            # Safari
+            r'''
+            tell application "Safari"
+                if (count of windows) > 0 then
+                    return URL of current tab of front window
+                end if
+            end tell
+            '''
+        ]
+        for scpt in scripts:
+            try:
+                out = subprocess.check_output(["osascript", "-e", scpt], text=True).strip()
+                if out and out.startswith("http"):
+                    return out
+            except subprocess.CalledProcessError:
+                pass
+        return ""
+    else:
+        pyautogui.hotkey("ctrl", "l")
+        time.sleep(0.05)
+        pyautogui.hotkey("ctrl", "c")
+        time.sleep(0.05)
+        pyautogui.press("esc")
+        pyautogui.press("esc")
+        return (pyperclip.paste() or "").strip()
 
 # === Volltext der Seite holen ===
 def fetch_full_text(url: str) -> str:
@@ -190,13 +234,34 @@ def fetch_full_text(url: str) -> str:
     except Exception:
         return ""
 
+
 # === Signal/Feedback (macOS Notification) ===
 def notify(title: str, text: str):
     # einfache Notification ohne extra Paket
-    subprocess.run([
-        "osascript", "-e",
-        f'display notification "{text}" with title "{title}"'
-    ])
+    system = sys.platform
+    if system == "darwin":
+        subprocess.run([
+            "osascript", "-e",
+            f'display notification "{text}" with title "{title}"'
+        ])
+    elif system.startswith("win"):
+        try:
+            from winotify import Notification, audio
+            toast =Notification(app_id="Sourcerer", title=title, msg=text, duration="short")
+            toast.set_audio(audio.Default, loop=False)
+            toast.show()
+        except Exception:
+            try:
+                import windsound; windsound.Beep(1000,180)
+            except Exception:
+                pass
+            print(f"[NOTIFY] {title}: {text}")
+    else:
+        try:
+            subprocess.run(["notify-send", title, text])
+        except Exception:
+            print(f"[NOTIFY] {title}: {text}")
+
 
 # === Toggle-Logik ===
 active = False
@@ -215,35 +280,47 @@ def on_mouse_release(x, y, button, pressed):
     if pressed:
         return
     global active, waiting_for_mouse
-    if not active:
-        return
-    # Nach Loslassen: markierten Text kopieren und speichern
-    time.sleep(0.05)
-    # ⌘+C simulieren via AppleScript (zuverlässig auf macOS)
-    subprocess.run(["osascript", "-e", 'tell application "System Events" to keystroke "c" using {command down}'])
-    time.sleep(0.05)
-    highlight = (pyperclip.paste() or "").strip()
-    if not highlight:
-        notify("Snippet Listener", "Kein markierter Text gefunden.")
-        return
-    url = get_active_url()
-    full_text = fetch_full_text(url) if url else ""
-    title = extract_title_from_url(url)
-    summary = summarize_text(full_text) if (USE_LLM and full_text) else ""
-    tag = read_active_tag()
 
-    insert_snippet(url, title, highlight, summary, tag)
-    notify("Snippet Listener", "Snippet gespeichert ✅")
+    try:
+        if not active:
+            return
+        # Nach Loslassen: markierten Text kopieren und speichern
+        time.sleep(0.05)
+        # ⌘+C simulieren via AppleScript (zuverlässig auf macOS)
+        #subprocess.run(["osascript", "-e", 'tell application "System Events" to keystroke "c" using {command down}'])
+        #time.sleep(0.05)
+        #highlight = (pyperclip.paste() or "").strip()
+        highlight = copy_selection()
+        if not highlight:
+            notify("Snippet Listener", "Kein markierter Text gefunden.")
+            return
+        url = get_active_url()
+        full_text = fetch_full_text(url) if url else ""
+        print("HERRREERERERER")
+        title = extract_title_from_url(url)
+        summary = summarize_text(full_text[:3000]) if (USE_LLM and full_text) else ""
+        tag = read_active_tag()
 
-    # nur ein Capture pro Aktivierung? Optional: aktiv lassen
-    # waiting_for_mouse = False  # wenn nur einmalig gewünscht
+        insert_snippet(url, title, highlight, summary, tag)
+        notify("Snippet Listener", "Snippet gespeichert ✅")
+
+        # nur ein Capture pro Aktivierung? Optional: aktiv lassen
+        # waiting_for_mouse = False  # wenn nur einmalig gewünscht
+    except Exception as e:
+        print(f"[LISTENER ERROR] {e!r}")
 
 def run():
     # Hotkey: Shift+W toggelt (empfohlen, weil Ctrl+W Tabs schließt)
-    hotkey = keyboard.GlobalHotKeys({
-        '<shift>+w': on_hotkey_toggle,
-    })
-    hotkey.start()
+    if sys.platform == "darwin":
+        hotkey = keyboard.GlobalHotKeys({
+            '<option>+q': on_hotkey_toggle,
+        })
+        hotkey.start()
+    else:
+        hotkey = keyboard.GlobalHotKeys({
+            '<alt>+q': on_hotkey_toggle,
+        })
+        hotkey.start()
 
     # Maus-Listener
     with mouse.Listener(on_click=on_mouse_release) as m_listener:
@@ -257,6 +334,6 @@ def run():
             hotkey.stop()
 
 if __name__ == "__main__":
-    print("Snippet Listener gestartet. Shift+W toggelt den Modus.")
-    notify("Snippet Listener", "Gestartet. Shift+W zum Aktivieren/Deaktivieren.")
+    print("Snippet Listener gestartet. Alt+q toggelt den Modus.")
+    notify("Snippet Listener", "Gestartet. Alt+q zum Aktivieren/Deaktivieren.")
     run()
