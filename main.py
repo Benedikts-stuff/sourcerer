@@ -165,7 +165,7 @@ with col_filters:
     st.subheader("Suche & Export")
     c1, c2, c3, c4, c5= st.columns([2,2,2,1,0.5])
     with c1:
-        keyword = st.text_input("🔍 Stichwort in Titel/Highlight/Summary/URL")
+        keyword = st.text_input("🔍 Stichwortsuche") # in Titel/Highlight/Summary/URL
     with c2:
         date_range = st.date_input("🗓️ Zeitraum", [])
     with c3:

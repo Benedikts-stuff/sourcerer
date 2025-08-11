@@ -12,7 +12,10 @@ import pyautogui
 #pyautogui.PAUSE = 0.02
 import sys
 import pygetwindow as gw
-import urllib.parse
+from urllib.parse import urlparse
+from queue import Queue
+from threading import Thread
+import time
 
 try:
     from win10toast import ToastNotifier
@@ -24,6 +27,7 @@ ROOT_DIR = os.path.abspath("knowledge_store")
 DB_PATH = os.path.join(ROOT_DIR, "knowledge.db")
 ACTIVE_TAG_FILE = os.path.join(ROOT_DIR, "active_tag.json")
 API_KEY = os.getenv('API_KEY')
+print(API_KEY)
 
 # === LLM optional ===
 USE_LLM = True  # auf True setzen und summarize_text() implementieren, wenn du willst
@@ -97,20 +101,34 @@ def build_title(llm_output: str) -> str:
 
     return chat_completion.choices[0].message.content
 
+def build_headers(url: str, ua: str | None = None) -> dict:
+    o = urlparse(url)
+    referer = f"{o.scheme}://{o.netloc}/"
+    return {
+        "User-Agent": ua or (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/127.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7",
+        # 'br' nur senden, wenn du Brotli-Decode installiert hast
+        "Accept-Encoding": "gzip, deflate",
+        "Connection": "keep-alive",
+        "Referer": referer,
+        "DNT": "1",
+    }
+
 def extract_title_from_url(url: str, llm_output=None) -> str:
 
     # 1) Roh-HTML laden
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/127.0.0.1 Safari/537.36"
-        )
-    }
+    headers = build_headers(url)
 
     try:
         print("URL ", url)
-        html = requests.get(url, headers=headers, timeout=10).text
+        resp = requests.get(url, headers=headers, timeout=10)
+        resp.raise_for_status()
+        html = resp.text
     except Exception:
         html = None
 
@@ -275,37 +293,69 @@ def on_hotkey_toggle():
     state = "aktiv" if active else "inaktiv"
     notify("Snippet Listener", f"Modus {state}")
 
+# Job-Queue + Worker starten
+task_q = Queue(maxsize=100)
+def worker():
+    while True:
+        job = task_q.get()
+        if job is None:
+            break
+        try:
+            url = job["url"]
+            highlight = job["highlight"]
+            tag = job["tag"]
+
+            # SCHWER: Scrape, Titel, LLM, DB
+            full_text = fetch_full_text(url) if url else ""
+            title = extract_title_from_url(url) if url else ""
+            llm_input = (full_text or "")[:3000].rstrip()
+            summary = summarize_text(llm_input) if (USE_LLM and llm_input) else ""
+
+            insert_snippet(url, title, highlight, summary, tag)  # eigene DB-Conn inside!
+            notify("Snippet Listener", "Snippet gespeichert :white_check_mark:")
+        except Exception as e:
+            print(f"[WORKER ERROR] {e!r}")
+        finally:
+            task_q.task_done()
+
+bg = Thread(target=worker, daemon=True)
+bg.start()
+
+# optional: Anti-Doppeltrigger (Debounce)
+_last_event_ts = 0
+
 def on_mouse_release(x, y, button, pressed):
-    # Wir triggern nur beim Loslassen (released)
     if pressed:
         return
-    global active, waiting_for_mouse
+    global active, _last_event_ts
 
     try:
         if not active:
             return
-        # Nach Loslassen: markierten Text kopieren und speichern
-        time.sleep(0.05)
-        # ⌘+C simulieren via AppleScript (zuverlässig auf macOS)
-        #subprocess.run(["osascript", "-e", 'tell application "System Events" to keystroke "c" using {command down}'])
-        #time.sleep(0.05)
-        #highlight = (pyperclip.paste() or "").strip()
+
+        # Doppel-Trigger in <200ms filtern
+        now = time.time()
+        if now - _last_event_ts < 0.2:
+            return
+        _last_event_ts = now
+
+        # 1) markierten Text holen (schnell)
         highlight = copy_selection()
         if not highlight:
             notify("Snippet Listener", "Kein markierter Text gefunden.")
             return
+
+        # 2) URL holen (schnell)
         url = get_active_url()
-        full_text = fetch_full_text(url) if url else ""
-        print("HERRREERERERER")
-        title = extract_title_from_url(url)
-        summary = summarize_text(full_text[:3000]) if (USE_LLM and full_text) else ""
+
+        # 3) aktiven Tag lesen (schnell)
         tag = read_active_tag()
 
-        insert_snippet(url, title, highlight, summary, tag)
-        notify("Snippet Listener", "Snippet gespeichert ✅")
+        # 4) Job in Queue → Worker macht den Rest (scrape/LLM/DB)
+        task_q.put_nowait({"url": url, "highlight": highlight, "tag": tag})
 
-        # nur ein Capture pro Aktivierung? Optional: aktiv lassen
-        # waiting_for_mouse = False  # wenn nur einmalig gewünscht
+        # (Optional) Sofortiges, kurzes Feedback, damit es „snappy“ wirkt
+        # notify("Snippet Listener", "Verarbeitung gestartet …")
     except Exception as e:
         print(f"[LISTENER ERROR] {e!r}")
 
@@ -337,3 +387,4 @@ if __name__ == "__main__":
     print("Snippet Listener gestartet. Alt+q toggelt den Modus.")
     notify("Snippet Listener", "Gestartet. Alt+q zum Aktivieren/Deaktivieren.")
     run()
+
