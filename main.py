@@ -11,6 +11,7 @@ import os
 import sqlite3
 import json
 import datetime as dt
+import urllib
 from typing import Dict, List, Tuple
 
 import pandas as pd
@@ -126,7 +127,7 @@ if 'active_tag' not in st.session_state:
     st.session_state.active_tag = ''  # leer = alle
 
 st.set_page_config(page_title="Knowledge Snippets", layout="wide")
-st.title("🏷️ Knowledge Snippets – Tags & Übersicht")
+st.title("Knowledge Snippets – Tags & Overview")
 
 conn = get_conn()
 df_all = load_df(conn)
@@ -236,10 +237,13 @@ pretty = pd.DataFrame({
 })
 
 st.markdown("### Tabellen-Ansicht")
-EDITABLE_COLS = ["title", "tag", "tags", "highlight", "summary", "❌"]
-#st.dataframe(pretty, use_container_width=True, height=480)
-# Neue Checkbox-Spalte für Lösch-Markierung
-pretty["❌"] = False
+pretty = pretty.copy()
+if " " not in pretty.columns:
+    pretty.insert(0, " ", False)
+else:
+    pretty = pretty[[" "] + [c for c in pretty.columns if c != " "]]
+
+EDITABLE_COLS = [" ", "title", "tag", "tags", "highlight", "summary", ]
 
 edited = st.data_editor(
     pretty,
@@ -247,18 +251,41 @@ edited = st.data_editor(
     use_container_width=True,
     height=480,
     column_config={
+        " ": st.column_config.CheckboxColumn(required=False),
         "title": st.column_config.TextColumn("Titel"),
         "tag": st.column_config.TextColumn("Tag-Pfad"),
         "tags": st.column_config.TextColumn("Zusätzliche Tags (CSV)"),
         "highlights": st.column_config.TextColumn("Highlight"),
         "summary": st.column_config.TextColumn("Summary"),
-        "❌": st.column_config.CheckboxColumn(required=False)
     },
     disabled=[c for c in pretty.columns if c not in EDITABLE_COLS],
+    key="table_editor"
 )
 
 # Lösch-Button unten rechts
 spacer,save_col,del_col = st.columns([5,1,1])
+
+checked_prev = set(pretty.loc[pretty[" "] == True, "id"].astype(int).tolist())
+checked_now  = set(edited.loc[edited[" "] == True, "id"].astype(int).tolist())
+
+toggled_on  = checked_now - checked_prev   # neu gesetzte Häkchen
+toggled_off = checked_prev - checked_now   # entfernte Häkchen
+
+# Multi-Delete bleibt möglich (checked_now hält alle markierten IDs)
+st.session_state.checked_ids = list(checked_now)
+
+# Detailauswahl NUR setzen, wenn GENAU EIN neues Häkchen dazu kam
+if len(toggled_on) == 1:
+    st.session_state.sel_id = int(next(iter(toggled_on)))
+else:
+    # falls aktuelle Auswahl nicht mehr existiert (gefiltert/gelöscht),
+    # auf eine sinnvolle ID springen
+    if "sel_id" not in st.session_state or st.session_state.sel_id not in checked_now:
+        if checked_now:
+            st.session_state.sel_id = int(next(iter(checked_now)))
+        elif len(pretty) > 0:
+            st.session_state.sel_id = int(pretty.iloc[0]["id"])
+
 
 with save_col:
     if st.button(":floppy_disk: Änderungen speichern", use_container_width=True, key="btn_save_edits"):
@@ -302,7 +329,7 @@ with save_col:
 
 with del_col:
     if st.button("🗑️ Löschen", use_container_width=True):
-        to_delete = edited.loc[edited["❌"] == True, "id"].tolist()
+        to_delete = edited.loc[edited[" "] == True, "id"].tolist()
         if not to_delete:
             st.toast("Keine Zeilen angehakt.", icon="⚠️")
         else:
@@ -311,22 +338,32 @@ with del_col:
             st.toast(f"{len(to_delete)} Eintrag/Einträge gelöscht.")
             st.rerun()
 
+
 # ====== Detailansicht ======
 st.markdown("### Detailansicht")
-if len(view_df) > 0:
-    ids = view_df["id"].astype(int).tolist()
-    sel_id = st.selectbox("Eintrag wählen", ids)
-    row = view_df[view_df["id"] == sel_id].iloc[0]
-    with st.container(border=True):
-        st.markdown(f"**Tag:** {row.get('tag_path','')}")
-        st.markdown(f"**Titel:** {row['title']}")
-        st.markdown(f"**URL:** {row['url']}")
-        st.markdown(f"**Erstellt:** {row.get('created','')}")
-        st.markdown(f"**Zusätzliche Tags:** {row.get('tags','')}")
-        st.markdown("**Highlight**")
-        st.write(row.get('highlight',''))
-        st.markdown("**Summary**")
-        st.write(row.get('summary',''))
+if len(view_df) > 0 and "sel_id" in st.session_state:
+    sel_id = int(st.session_state.sel_id)
+    if sel_id in view_df["id"].values:
+        row = view_df[view_df["id"] == sel_id].iloc[0]
+        c1, c2, c3, c4 = st.columns([2, 1, 1, 1])
+        with st.expander(f"Details für ID {sel_id}", expanded=True):
+            c1.link_button("🔗 Seite öffnen", row["url"])
+            c2.button("📋 URL kopieren", on_click=lambda: st.session_state.setdefault("clip", row["url"]))
+            c3.link_button("🕵️ Suche", f'https://www.google.com/search?q=site:{row["url"].split("/")[2]}')
+            if row.get("highlight"):
+                frag = urllib.parse.quote(str(row["highlight"]))
+                highlight_url = row["url"].split("#")[0]  # URL ohne Fragment
+                c4.link_button("🎯 Direkt zum Highlight", f'{highlight_url}#:~:text={frag}')
+
+            st.markdown(f"**Tag:** `{row.get('tag_path', '')}`")
+            st.markdown(f"**Titel:** {row.get('title', '')}")
+            st.code(str(row.get('created', '')), language="text")
+            st.markdown("**Highlight**");
+            st.write(row.get('highlight', ''))
+            st.markdown("**Summary**");
+            st.write(row.get('summary', ''))
+    else:
+        st.info("Der aktuell gewählte Eintrag ist im Filterergebnis nicht mehr vorhanden.")
 else:
     st.info("Keine Einträge für diesen Filter.")
 

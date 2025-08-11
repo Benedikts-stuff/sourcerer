@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os, time, json, sqlite3, subprocess
+import urllib
 from threading import Event
 from groq import Groq
 import pyperclip
@@ -363,7 +364,7 @@ def run():
     # Hotkey: Shift+W toggelt (empfohlen, weil Ctrl+W Tabs schließt)
     if sys.platform == "darwin":
         hotkey = keyboard.GlobalHotKeys({
-            '<option>+q': on_hotkey_toggle,
+            '<cmd>+q': on_hotkey_toggle,
         })
         hotkey.start()
     else:
