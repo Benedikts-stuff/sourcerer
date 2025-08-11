@@ -132,20 +132,51 @@ st.title("Knowledge Snippets – Tags & Overview")
 conn = get_conn()
 df_all = load_df(conn)
 
+# Filterwerte aus session_state holen (werden durch Widgets gesetzt)
+date_range = st.session_state.get("date_range", [])
+keyword = st.session_state.get("keyword", "")
+active_tag = st.session_state.active_tag
+
+# view_df bauen
+view_df = df_all.copy()
+if active_tag:
+    view_df = view_df[view_df['tag_path'].fillna('').str.startswith(active_tag)]
+if date_range and len(date_range) == 2:
+    start = pd.to_datetime(date_range[0])
+    end = pd.to_datetime(date_range[1]) + pd.Timedelta(days=1)
+    view_df = view_df[(pd.to_datetime(view_df['created']) >= start) & (pd.to_datetime(view_df['created']) < end)]
+if keyword:
+    kw = keyword.lower()
+    mask = (
+        view_df['title'].fillna('').str.lower().str.contains(kw) |
+        view_df['highlight'].fillna('').str.lower().str.contains(kw) |
+        view_df['summary'].fillna('').str.lower().str.contains(kw) |
+        view_df['url'].fillna('').str.lower().str.contains(kw)
+    )
+    view_df = view_df[mask]
+
 # --- KPIs / Kennzahlen ---
 k1, k2, k3, k4 = st.columns(4)
-k1.metric("Snippets", len(df_all))
-NUMBER_OF_DAYS = 7
-COUNT =  (pd.to_datetime(df_all["created"]) >= pd.Timestamp.today()-pd.Timedelta(days=NUMBER_OF_DAYS)).sum()
-LABEL ="Letzte 7 Tage"
-k2.metric(LABEL, COUNT)
-k3.metric("Distinct Tags", df_all["tag_path"].fillna("").nunique())
-k4.metric("Ohne Tag", (df_all["tag_path"].fillna("")=="").sum())
+k1.metric("Snippets", len(view_df))
+
+_created = pd.to_datetime(view_df["created"])
+if date_range and len(date_range) == 2:
+    count = len(view_df)
+    label = f"Snippets ({date_range[0]}–{date_range[1]})"
+else:
+    since = pd.Timestamp.today() - pd.Timedelta(days=7)
+    count = (_created >= since).sum()
+    label = "Letzte 7 Tage"
+
+k2.metric(label, count)
+k3.metric("Distinct Tags", view_df["tag_path"].fillna("").nunique())
+k4.metric("Ohne Tag", (view_df["tag_path"].fillna("")=="").sum())
+
 
 # --- Tabs: Browse / Detail / Neu ---
 #st.tabs([" "])
 # Wenn ich Detail tab will hier einfügen
-tab_browse, tab_new = st.tabs(["Browse", "New Snippet"])
+tab_browse, tab_new = st.tabs(["Browse", "Manual New Snippet"])
 
 if "visibility" not in st.session_state:
     st.session_state.visibility = "visible"
@@ -199,7 +230,7 @@ with tab_browse:
                 placeholder= 'Keyword Search',
             )
             with c2:
-                date_range = st.date_input(" ", [], label_visibility="collapsed")
+                date_range = st.date_input(" ", [], label_visibility="collapsed", key="date_range")
             with c3:
                 export_all = st.checkbox("Gesamte DB exportieren", value=False)
             with c4:
@@ -268,6 +299,17 @@ with tab_browse:
         else:
             pretty = pretty[[" "] + [c for c in pretty.columns if c != " "]]
 
+        # … nachdem du 'pretty' gebaut hast
+        pretty = pretty.copy()
+
+        # Checkbox-Spalte sicherstellen
+        if " " not in pretty.columns:
+            pretty.insert(0, " ", False)
+
+        # IDs sauber als int
+        if not pretty["id"].empty:
+            pretty["id"] = pretty["id"].astype(int)
+
         EDITABLE_COLS = [" ", "title", "tag", "tags", "highlight", "summary", ]
 
         edited = st.data_editor(
@@ -280,36 +322,37 @@ with tab_browse:
                 "title": st.column_config.TextColumn("Titel"),
                 "tag": st.column_config.TextColumn("Tag-Pfad"),
                 "tags": st.column_config.TextColumn("Zusätzliche Tags (CSV)"),
-                "highlights": st.column_config.TextColumn("Highlight"),
+                "highlight": st.column_config.TextColumn("Highlight"),
                 "summary": st.column_config.TextColumn("Summary"),
             },
             disabled=[c for c in pretty.columns if c not in EDITABLE_COLS],
             key="table_editor"
         )
 
-        # Lösch-Button unten rechts
+        # Lösch-Button unten
         spacer,save_col,del_col = st.columns([5,1,1])
 
-        checked_prev = set(pretty.loc[pretty[" "] == True, "id"].astype(int).tolist())
-        checked_now  = set(edited.loc[edited[" "] == True, "id"].astype(int).tolist())
+        # Vorbelegung aus Session-State (WICHTIG!)
+        prev_checked = set(int(i) for i in st.session_state.get("checked_ids", []))
+        pretty[" "] = pretty["id"].isin(prev_checked)
 
-        toggled_on  = checked_now - checked_prev   # neu gesetzte Häkchen
-        toggled_off = checked_prev - checked_now   # entfernte Häkchen
+        now_checked = set(edited.loc[edited[" "] == True, "id"].astype(int).tolist())
+        added = now_checked - prev_checked
+        removed = prev_checked - now_checked
 
-        # Multi-Delete bleibt möglich (checked_now hält alle markierten IDs)
-        st.session_state.checked_ids = list(checked_now)
+        # Persistieren – damit die Häkchen beim nächsten Run wieder gesetzt sind
+        st.session_state.checked_ids = list(now_checked)
 
-        # Detailauswahl NUR setzen, wenn GENAU EIN neues Häkchen dazu kam
-        if len(toggled_on) == 1:
-            st.session_state.sel_id = int(next(iter(toggled_on)))
-        else:
-            # falls aktuelle Auswahl nicht mehr existiert (gefiltert/gelöscht),
-            # auf eine sinnvolle ID springen
-            if "sel_id" not in st.session_state or st.session_state.sel_id not in checked_now:
-                if checked_now:
-                    st.session_state.sel_id = int(next(iter(checked_now)))
-                elif len(pretty) > 0:
-                    st.session_state.sel_id = int(pretty.iloc[0]["id"])
+        # Zuletzt angeklickte Zeile gewinnt
+        if added:
+            st.session_state.sel_id = int(next(iter(added)))
+        elif st.session_state.get("sel_id") not in now_checked:
+            # Fallbacks, falls aktive ID abgewählt/weggefiltert wurde
+            if now_checked:
+                st.session_state.sel_id = int(next(iter(now_checked)))
+            elif len(pretty) > 0:
+                st.session_state.sel_id = int(pretty.iloc[0]["id"])
+        # KEIN st.rerun() nötig
 
 
         with save_col:
@@ -372,15 +415,15 @@ with tab_browse:
             if sel_id in view_df["id"].values:
                 row = view_df[view_df["id"] == sel_id].iloc[0]
                 title = row.get("title", "Kein Titel")
-                c1, c2, c3, c4 = st.columns([2, 1, 1, 1])
+                c1, c2, c3, c4 = st.columns([0.5, 0.5, 0.5, 0.5])
                 with st.expander(f"{sel_id} - {title} ", expanded=True):
-                    c1.link_button("🔗 Seite öffnen", row["url"])
-                    c2.button("📋 URL kopieren", on_click=lambda: st.session_state.setdefault("clip", row["url"]))
-                    c3.link_button("🕵️ Suche", f'https://www.google.com/search?q=site:{row["url"].split("/")[2]}')
+                    c1.link_button("Seite öffnen", row["url"])
+                    c2.button("URL kopieren", on_click=lambda: st.session_state.setdefault("clip", row["url"]))
+                    c3.link_button("Suche", f'https://www.google.com/search?q=site:{row["url"].split("/")[2]}')
                     if row.get("highlight"):
                         frag = urllib.parse.quote(str(row["highlight"]))
                         highlight_url = row["url"].split("#")[0]  # URL ohne Fragment
-                        c4.link_button("🎯 Highlight", f'{highlight_url}#:~:text={frag}')
+                        c4.link_button("Highlight", f'{highlight_url}#:~:text={frag}')
 
                     st.markdown(f"**Tag:** `{row.get('tag_path', '')}`")
                     st.markdown(f"**Titel:** {row.get('title', '')}")
@@ -399,14 +442,15 @@ with tab_new:
     st.subheader("Neues Snippet hinzufügen")
     col_a, col_b = st.columns([2,1])
     with col_a:
-        url_in = st.text_input("🔗 URL")
-        title_in = st.text_input("📄 Titel")
-        highlight_in = st.text_area("🟨 Markierter Text")
-        summary_in = st.text_area("🧠 Zusammenfassung (einfügen oder später automatisch) ")
+        url_in = st.text_input("URL")
+        title_in = st.text_input("Titel")
+        highlight_in = st.text_area("Markierter Text")
+        summary_in = st.text_area("Zusammenfassung (einfügen oder später automatisch) ")
+
     with col_b:
-        default_tag = st.text_input("📁 Tag-Pfad", value=st.session_state.active_tag)
-        extra_tags = st.text_input("🏷️ Zusätzliche Tags (kommagetrennt)")
-        if st.button("💾 Speichern (manuell)", use_container_width=True):
+        default_tag = st.text_input("Tag-Pfad", value=st.session_state.active_tag)
+        extra_tags = st.text_input("Zusätzliche Tags (kommagetrennt)")
+        if st.button("Speichern (manuell)", use_container_width=True):
             insert_snippet(conn, url_in, title_in, highlight_in, summary_in, default_tag.strip().strip('/'), extra_tags)
             st.success("Snippet gespeichert. Bitte aktualisieren.")
 
