@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os, time, json, sqlite3, subprocess
+import urllib
 from threading import Event
 from groq import Groq
 import pyperclip
@@ -233,13 +234,28 @@ def get_active_url() -> str:
                 pass
         return ""
     else:
-        pyautogui.hotkey("ctrl", "l")
-        time.sleep(0.05)
-        pyautogui.hotkey("ctrl", "c")
-        time.sleep(0.05)
-        pyautogui.press("esc")
-        pyautogui.press("esc")
-        return (pyperclip.paste() or "").strip()
+        backup = pyperclip.paste()
+        url = "www.google.com"
+        try:
+            for _ in range(3):
+                pyautogui.hotkey("ctrl", "l")
+                time.sleep(0.12)
+                pyautogui.hotkey("ctrl", "c")
+                time.sleep(0.10)
+
+                candidate = (pyperclip.paste() or "").strip()
+                if candidate and candidate.startswith("http"):
+                    url = candidate
+                    break
+
+                time.sleep(0.15)
+        finally:
+            pyautogui.press("esc")
+            pyautogui.press("esc")
+            if backup is not None:
+                pyperclip.copy(backup)
+
+        return url
 
 # === Volltext der Seite holen ===
 def fetch_full_text(url: str) -> str:
@@ -310,7 +326,6 @@ def worker():
             title = extract_title_from_url(url) if url else ""
             llm_input = (full_text or "")[:3000].rstrip()
             summary = summarize_text(llm_input) if (USE_LLM and llm_input) else ""
-
             insert_snippet(url, title, highlight, summary, tag)  # eigene DB-Conn inside!
             notify("Snippet Listener", "Snippet gespeichert :white_check_mark:")
         except Exception as e:
@@ -341,14 +356,17 @@ def on_mouse_release(x, y, button, pressed):
 
         # 1) markierten Text holen (schnell)
         highlight = copy_selection()
+        time.sleep(0.08)
         if not highlight:
             notify("Snippet Listener", "Kein markierter Text gefunden.")
             return
+
 
         # 2) URL holen (schnell)
         url = get_active_url()
 
         # 3) aktiven Tag lesen (schnell)
+
         tag = read_active_tag()
 
         # 4) Job in Queue → Worker macht den Rest (scrape/LLM/DB)
@@ -363,7 +381,7 @@ def run():
     # Hotkey: Shift+W toggelt (empfohlen, weil Ctrl+W Tabs schließt)
     if sys.platform == "darwin":
         hotkey = keyboard.GlobalHotKeys({
-            '<option>+q': on_hotkey_toggle,
+            '<cmd>+q': on_hotkey_toggle,
         })
         hotkey.start()
     else:
