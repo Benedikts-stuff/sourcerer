@@ -16,7 +16,7 @@ from typing import Dict, List, Tuple
 
 import pandas as pd
 import streamlit as st
-from st_aggrid import AgGrid, GridOptionsBuilder, GridUpdateMode, JsCode
+#from st_aggrid import AgGrid, GridOptionsBuilder, GridUpdateMode, JsCode
 
 # ====== Einstellungen ======
 ROOT_DIR = os.path.abspath("knowledge_store")
@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS snippets (
     id INTEGER PRIMARY KEY,
     url TEXT,
     title TEXT,
+    published TIMESTAMP,
     highlight TEXT,
     summary TEXT,
     tag_path TEXT,       -- hierarchischer Haupt-Tag, z. B. "Strategy/AI/Healthcare"
@@ -53,18 +54,18 @@ def get_conn():
 def load_df(conn) -> pd.DataFrame:
     try:
         df = pd.read_sql_query(
-            "SELECT id, title, url, highlight, summary, tag_path, tags, created FROM snippets ORDER BY created DESC",
+            "SELECT id, title, url, published, highlight, summary, tag_path, tags, created FROM snippets ORDER BY created DESC",
             conn,
         )
     except Exception:
-        df = pd.DataFrame(columns=["id","title","url","highlight","summary","tag_path","tags","created"])
+        df = pd.DataFrame(columns=["id","title", "published","url","highlight","summary","tag_path","tags","created"])
     return df
 
 
-def insert_snippet(conn, url: str, title: str, highlight: str, summary: str, tag_path: str, tags: str):
+def insert_snippet(conn, url: str, title: str, published: str, highlight: str, summary: str, tag_path: str, tags: str):
     conn.execute(
-        "INSERT INTO snippets (url, title, highlight, summary, tag_path, tags, created) VALUES (?,?,?,?,?,?,?)",
-        (url, title, highlight, summary, tag_path, tags, dt.datetime.now()),
+        "INSERT INTO snippets (url, title, published, highlight, summary, tag_path, tags, created) VALUES (?,?,?,?,?,?,?,?)",
+        (url, title, published, highlight, summary, tag_path, tags, dt.datetime.now()),
     )
     conn.commit()
 
@@ -149,6 +150,7 @@ if keyword:
     kw = keyword.lower()
     mask = (
         view_df['title'].fillna('').str.lower().str.contains(kw) |
+        view_df['published'].fillna('').str.lower().str.contains(kw) |
         view_df['highlight'].fillna('').str.lower().str.contains(kw) |
         view_df['summary'].fillna('').str.lower().str.contains(kw) |
         view_df['url'].fillna('').str.lower().str.contains(kw)
@@ -248,6 +250,7 @@ with tab_browse:
                             kw = keyword.lower()
                             mask = (
                                 df_export['title'].fillna('').str.lower().str.contains(kw) |
+                                df_export['published'].fillna('').str.lower().str.contains(kw) |
                                 df_export['highlight'].fillna('').str.lower().str.contains(kw) |
                                 df_export['summary'].fillna('').str.lower().str.contains(kw) |
                                 df_export['url'].fillna('').str.lower().str.contains(kw)
@@ -274,6 +277,7 @@ with tab_browse:
             kw = keyword.lower()
             mask = (
                 view_df['title'].fillna('').str.lower().str.contains(kw) |
+                view_df['published'].fillna('').str.lower().str.contains(kw) |
                 view_df['highlight'].fillna('').str.lower().str.contains(kw) |
                 view_df['summary'].fillna('').str.lower().str.contains(kw) |
                 view_df['url'].fillna('').str.lower().str.contains(kw)
@@ -286,6 +290,7 @@ with tab_browse:
             "id": view_df.get("id", pd.Series(dtype=int)),
             "tag": view_df.get("tag_path", pd.Series(dtype=str)).fillna(""),
             "title": view_df.get("title", pd.Series(dtype=str)).fillna(""),
+            "published": view_df.get("published", pd.Series(dtype=str)),
             "url": view_df.get("url", pd.Series(dtype=str)).fillna(""),
             "highlight": view_df.get("highlight", pd.Series(dtype=str)).fillna("").apply(lambda x: _short(x, 160)),
             "summary": view_df.get("summary", pd.Series(dtype=str)).fillna("").apply(lambda x: _short(x, 320)),
@@ -310,7 +315,7 @@ with tab_browse:
         if not pretty["id"].empty:
             pretty["id"] = pretty["id"].astype(int)
 
-        EDITABLE_COLS = [" ", "title", "tag", "tags", "highlight", "summary", ]
+        EDITABLE_COLS = [" ", "title", "url", "tag","published", "tags", "highlight", "summary", ]
 
         edited = st.data_editor(
             pretty,
@@ -319,8 +324,10 @@ with tab_browse:
             height=480,
             column_config={
                 " ": st.column_config.CheckboxColumn(required=False),
+                "url": st.column_config.TextColumn("url"),
                 "title": st.column_config.TextColumn("Titel"),
                 "tag": st.column_config.TextColumn("Tag-Pfad"),
+                "published": st.column_config.TextColumn("Publication Date"),
                 "tags": st.column_config.TextColumn("Zusätzliche Tags (CSV)"),
                 "highlight": st.column_config.TextColumn("Highlight"),
                 "summary": st.column_config.TextColumn("Summary"),
@@ -367,27 +374,31 @@ with tab_browse:
                     rb = before.loc[_id]
                     ra = after.loc[_id]
 
+                    new_url = (ra.get("url") or "").strip()
                     new_title = (ra.get("title") or "").strip()
                     new_tag   = (ra.get("tag") or "").strip().strip("/")        # mappt zurück auf tag_path
+                    new_published = (ra.get("published") or "").strip()
                     new_tags  = (ra.get("tags") or "").strip()
                     new_high  = (ra.get("highlight") or "")
                     new_sum   = (ra.get("summary") or "")
 
                     changed = (
+                        new_url != (rb.get("url") or "") or
                         new_title != (rb.get("title") or "") or
+                        new_published != (rb.get("published") or "") or
                         new_tag   != (rb.get("tag") or "")   or
                         new_tags  != (rb.get("tags") or "")  or
                         new_high  != (rb.get("highlight") or "") or
                         new_sum   != (rb.get("summary") or "")
                     )
                     if changed:
-                        updates.append((_id, new_title, new_tag, new_tags, new_high, new_sum))
+                        updates.append((_id, new_url, new_title, new_published, new_tag, new_tags, new_high, new_sum))
 
                 if updates:
-                    for (_id, t, tag_path, tags_csv, high, summ) in updates:
+                    for (_id, url, t, published, tag_path, tags_csv, high, summ) in updates:
                         conn.execute(
-                            "UPDATE snippets SET title=?, tag_path=?, tags=?, highlight=?, summary=? WHERE id=?",
-                            (t, tag_path, tags_csv, high, summ, int(_id)),
+                            "UPDATE snippets SET url=?, title=?, published=?, tag_path=?, tags=?, highlight=?, summary=? WHERE id=?",
+                            (url, t, published, tag_path, tags_csv, high, summ, int(_id)),
                         )
                     conn.commit()
                     st.toast(f"{len(updates)} Eintrag/Einträge aktualisiert.")
@@ -427,7 +438,7 @@ with tab_browse:
 
                     st.markdown(f"**Tag:** `{row.get('tag_path', '')}`")
                     st.markdown(f"**Titel:** {row.get('title', '')}")
-                    st.code(str(row.get('created', '')), language="text")
+                    st.code(str(row.get('published', '')), language="text")
                     st.markdown("**Highlight**");
                     st.write(row.get('highlight', ''))
                     st.markdown("**Summary**");
@@ -444,6 +455,7 @@ with tab_new:
     with col_a:
         url_in = st.text_input("URL")
         title_in = st.text_input("Titel")
+        published_in = st.text_input("Publication Date")
         highlight_in = st.text_area("Markierter Text")
         summary_in = st.text_area("Zusammenfassung (einfügen oder später automatisch) ")
 
@@ -451,7 +463,7 @@ with tab_new:
         default_tag = st.text_input("Tag-Pfad", value=st.session_state.active_tag)
         extra_tags = st.text_input("Zusätzliche Tags (kommagetrennt)")
         if st.button("Speichern (manuell)", use_container_width=True):
-            insert_snippet(conn, url_in, title_in, highlight_in, summary_in, default_tag.strip().strip('/'), extra_tags)
+            insert_snippet(conn, url_in, title_in, published_in, highlight_in, summary_in, default_tag.strip().strip('/'), extra_tags)
             st.success("Snippet gespeichert. Bitte aktualisieren.")
 
 # Hinweis: Die Hotkey-Integration (Strg+P) aus deinem Background-Script kann diesen DB_PATH verwenden,

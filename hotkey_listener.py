@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 from queue import Queue
 from threading import Thread
 import time
+from extract_date import extract_published
 
 try:
     from win10toast import ToastNotifier
@@ -27,7 +28,7 @@ except Exception:
 ROOT_DIR = os.path.abspath("knowledge_store")
 DB_PATH = os.path.join(ROOT_DIR, "knowledge.db")
 ACTIVE_TAG_FILE = os.path.join(ROOT_DIR, "active_tag.json")
-API_KEY = os.getenv('API_KEY')
+API_KEY = '***REMOVED***' #os.getenv('API_KEY')
 print(API_KEY)
 
 # === LLM optional ===
@@ -62,7 +63,7 @@ def summarize_text(txt: str) -> str:
                 "content": prompt
             }
         ],
-        model="llama3-70b-8192"
+        model="llama-3.3-70b-versatile"
     )
 
     return chat_completion.choices[0].message.content
@@ -159,6 +160,7 @@ CREATE TABLE IF NOT EXISTS snippets (
     id INTEGER PRIMARY KEY,
     url TEXT,
     title TEXT,
+    published TIMESTAMP,
     highlight TEXT,
     summary TEXT,
     tag_path TEXT,
@@ -174,11 +176,11 @@ def get_conn():
     conn.commit()
     return conn
 
-def insert_snippet(url, title, highlight, summary, tag_path):
+def insert_snippet(url, title, published, highlight, summary, tag_path):
     conn = get_conn()
     conn.execute(
-        "INSERT INTO snippets (url, title, highlight, summary, tag_path, tags, created) VALUES (?,?,?,?,?,?,?)",
-        (url, title, highlight, summary, tag_path, "", datetime.now()),
+        "INSERT INTO snippets (url, title, published, highlight, summary, tag_path, tags, created) VALUES (?,?,?,?,?,?,?,?)",
+        (url, title, published, highlight, summary, tag_path, "", datetime.now()),
     )
     conn.commit()
     conn.close()
@@ -321,12 +323,19 @@ def worker():
             highlight = job["highlight"]
             tag = job["tag"]
 
+
+            publ = (extract_published(url)[0])
+            published = " "
+            if hasattr(publ, "date"):
+                published = publ.date()
+
+            print("published:  ", published)
             # SCHWER: Scrape, Titel, LLM, DB
             full_text = fetch_full_text(url) if url else ""
             title = extract_title_from_url(url) if url else ""
             llm_input = (full_text or "")[:3000].rstrip()
             summary = summarize_text(llm_input) if (USE_LLM and llm_input) else ""
-            insert_snippet(url, title, highlight, summary, tag)  # eigene DB-Conn inside!
+            insert_snippet(url, title, published, highlight, summary, tag)  # eigene DB-Conn inside!
             notify("Snippet Listener", "Snippet gespeichert :white_check_mark:")
         except Exception as e:
             print(f"[WORKER ERROR] {e!r}")
