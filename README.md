@@ -1,2 +1,2 @@
 # sourcerer
-OKM tool to manage online sources
+PKM tool to manage online sources
