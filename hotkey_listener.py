@@ -1,10 +1,9 @@
-#!/usr/bin/env python3
 import os, time, json, sqlite3, subprocess
 import urllib
 from threading import Event
 from groq import Groq
 import pyperclip
-from pynput import keyboard, mouse  # macOS: braucht Bedienungshilfen-Freigabe (Systemeinstellungen)
+from pynput import keyboard, mouse
 import trafilatura
 from datetime import datetime
 import re, requests
@@ -24,15 +23,14 @@ try:
 except Exception:
     ToastNotifier = None
 
-# === Pfade / DB ===
 ROOT_DIR = os.path.abspath("knowledge_store")
 DB_PATH = os.path.join(ROOT_DIR, "knowledge.db")
 ACTIVE_TAG_FILE = os.path.join(ROOT_DIR, "active_tag.json")
 API_KEY = os.getenv('GROQ_API_KEY')
 print(API_KEY)
 
-# === LLM optional ===
-USE_LLM = True  # auf True setzen und summarize_text() implementieren, wenn du willst
+#LLM optional
+USE_LLM = True  # auf True setzen und summarize_text() implementieren
 def build_prompt(text: str) -> str:
     prompt= f"""Du erhältst einen Artikel von einer Webseite. Viele Leute vergessen schnell worum es in dem Artikel ging da er zu lang ist.
                 Fasse den Artikel in 3 bis maximal 5 kurzen Sätzen zusammen. Gebe sonst keine weiteren Informationen oder Erklärungen. 
@@ -123,7 +121,6 @@ def build_headers(url: str, ua: str | None = None) -> dict:
 
 def extract_title_from_url(url: str, llm_output=None) -> str:
 
-    # 1) Roh-HTML laden
     headers = build_headers(url)
 
     try:
@@ -134,7 +131,6 @@ def extract_title_from_url(url: str, llm_output=None) -> str:
     except Exception:
         html = None
 
-    # 2) H1 bevorzugen
     if html:
         soup = BeautifulSoup(html, "html.parser")
         h1 = soup.find("h1")
@@ -144,17 +140,14 @@ def extract_title_from_url(url: str, llm_output=None) -> str:
             if t:
                 return t
 
-        # 3) Fallback: <title>
         if soup.title and soup.title.string:
             t = soup.title.string.strip()
             if t:
                 print("Title <>", t)
                 return t
-        # 4) Fallback: URL selbst
         if llm_output:
             return build_title(llm_output)
 
-# === DB Helpers ===
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS snippets (
     id INTEGER PRIMARY KEY,
@@ -185,7 +178,6 @@ def insert_snippet(url, title, published, highlight, summary, tag_path):
     conn.commit()
     conn.close()
 
-# === aktiven Tag lesen ===
 def read_active_tag() -> str:
     try:
         with open(ACTIVE_TAG_FILE, "r") as f:
@@ -205,7 +197,6 @@ def make_highlight_link(url: str, highlight: str) -> str:
     frag = urllib.parse.quote(highlight)
     return f"{url}#:~:text={frag}"
 
-# === macOS: aktive Browser-URL holen (Chrome & Safari) ===
 def get_active_url() -> str:
 
     if sys.platform == "darwin":
@@ -259,7 +250,6 @@ def get_active_url() -> str:
 
         return url
 
-# === Volltext der Seite holen ===
 def fetch_full_text(url: str) -> str:
     try:
         downloaded = trafilatura.fetch_url(url)
@@ -271,9 +261,7 @@ def fetch_full_text(url: str) -> str:
         return ""
 
 
-# === Signal/Feedback (macOS Notification) ===
 def notify(title: str, text: str):
-    # einfache Notification ohne extra Paket
     system = sys.platform
     if system == "darwin":
         subprocess.run([
@@ -299,7 +287,6 @@ def notify(title: str, text: str):
             print(f"[NOTIFY] {title}: {text}")
 
 
-# === Toggle-Logik ===
 active = False
 waiting_for_mouse = False
 stop_event = Event()
@@ -311,7 +298,6 @@ def on_hotkey_toggle():
     state = "aktiv" if active else "inaktiv"
     notify("Snippet Listener", f"Modus {state}")
 
-# Job-Queue + Worker starten
 task_q = Queue(maxsize=100)
 def worker():
     while True:
@@ -330,7 +316,6 @@ def worker():
                 published = publ.date()
 
             print("published:  ", published)
-            # SCHWER: Scrape, Titel, LLM, DB
             full_text = fetch_full_text(url) if url else ""
             title = extract_title_from_url(url) if url else ""
             llm_input = (full_text or "")[:3000].rstrip()
@@ -345,7 +330,6 @@ def worker():
 bg = Thread(target=worker, daemon=True)
 bg.start()
 
-# optional: Anti-Doppeltrigger (Debounce)
 _last_event_ts = 0
 
 def on_mouse_release(x, y, button, pressed):
@@ -357,37 +341,27 @@ def on_mouse_release(x, y, button, pressed):
         if not active:
             return
 
-        # Doppel-Trigger in <200ms filtern
         now = time.time()
         if now - _last_event_ts < 0.2:
             return
         _last_event_ts = now
 
-        # 1) markierten Text holen (schnell)
         highlight = copy_selection()
         time.sleep(0.08)
         if not highlight:
             notify("Snippet Listener", "Kein markierter Text gefunden.")
             return
 
-
-        # 2) URL holen (schnell)
         url = get_active_url()
-
-        # 3) aktiven Tag lesen (schnell)
 
         tag = read_active_tag()
 
-        # 4) Job in Queue → Worker macht den Rest (scrape/LLM/DB)
         task_q.put_nowait({"url": url, "highlight": highlight, "tag": tag})
 
-        # (Optional) Sofortiges, kurzes Feedback, damit es „snappy“ wirkt
-        # notify("Snippet Listener", "Verarbeitung gestartet …")
     except Exception as e:
         print(f"[LISTENER ERROR] {e!r}")
 
 def run():
-    # Hotkey: Shift+W toggelt (empfohlen, weil Ctrl+W Tabs schließt)
     if sys.platform == "darwin":
         hotkey = keyboard.GlobalHotKeys({
             '<cmd>+q': on_hotkey_toggle,
@@ -399,7 +373,6 @@ def run():
         })
         hotkey.start()
 
-    # Maus-Listener
     with mouse.Listener(on_click=on_mouse_release) as m_listener:
         try:
             while not stop_event.is_set():

@@ -70,7 +70,6 @@ def insert_snippet(conn, url: str, title: str, published: str, highlight: str, s
     conn.commit()
 
 # ====== Tag-Baum ======
-
 def build_tag_tree(paths: List[str]) -> Dict:
     tree: Dict = {}
     for p in [x for x in paths if x]:
@@ -88,7 +87,6 @@ def collect_path_counts(df: pd.DataFrame) -> Dict[str, int]:
             counts['(ohne Tag)'] = counts.get('(ohne Tag)', 0) + 1
             continue
         parts = [s for s in p.split('/') if s]
-        # kumulative Pfade zählen (Root/Root/Sub)
         acc = []
         for part in parts:
             acc.append(part)
@@ -133,7 +131,6 @@ st.title("Knowledge Snippets – Tags & Overview")
 conn = get_conn()
 df_all = load_df(conn)
 
-# Filterwerte aus session_state holen (werden durch Widgets gesetzt)
 date_range = st.session_state.get("date_range", [])
 keyword = st.session_state.get("keyword", "")
 active_tag = st.session_state.active_tag
@@ -157,7 +154,6 @@ if keyword:
     )
     view_df = view_df[mask]
 
-# --- KPIs / Kennzahlen ---
 k1, k2, k3, k4 = st.columns(4)
 k1.metric("Snippets", len(view_df))
 
@@ -186,12 +182,11 @@ if "visibility" not in st.session_state:
 
 # ====== Sidebar: Tag-Baum & Steuerung ======
 with st.sidebar:
-    with st.expander("📚 Tag‑Baum", expanded=True):
+    with st.expander("Tag‑Baum", expanded=True):
         tree = build_tag_tree(df_all.get('tag_path', pd.Series(dtype=str)).fillna('').tolist())
         counts = collect_path_counts(df_all)
         st.markdown(render_tree_markdown(tree, counts))
 
-    # Live-Suche über Tag-Pfade
     all_paths = [p for p in list_all_paths(tree)]
 
     active = st.selectbox(
@@ -201,7 +196,6 @@ with st.sidebar:
     )
     st.session_state.active_tag = '' if active == '(alle)' else ('' if active == '(ohne Tag)' else active)
 
-    # für dein Hotkey-Script weiterhin persistieren
     save_active_tag(st.session_state.active_tag or "")
 
     st.caption("Optional: neuen Pfad setzen")
@@ -221,7 +215,6 @@ def _short(s: str, n: int) -> str:
 with tab_browse:
     left, right = st.columns([2, 1], gap="large")
     with left:
-        # ====== Filter, Suche, Export ======
         col_filters = st.container()
         with col_filters:
             c1, c2, c3, c4, c5= st.columns([2,2,2,1,0.5])
@@ -236,8 +229,7 @@ with tab_browse:
             with c3:
                 export_all = st.checkbox("Gesamte DB exportieren", value=False)
             with c4:
-                if st.button("📤 Export Excel"):
-                    # Filter anwenden (falls nicht export_all)
+                if st.button("Export Excel"):
                     df_export = df_all.copy()
                     if not export_all:
                         if st.session_state.active_tag:
@@ -264,9 +256,6 @@ with tab_browse:
                         st.rerun()
 
 
-    # ====== Tabellen-Ansicht ======
-        # Filter anwenden
-
         if st.session_state.active_tag:
             view_df = view_df[view_df['tag_path'].fillna('').str.startswith(st.session_state.active_tag)]
         if date_range and len(date_range) == 2:
@@ -285,7 +274,6 @@ with tab_browse:
             view_df = view_df[mask]
 
 
-        # Übersichtsliste mit gekürzten Feldern
         pretty = pd.DataFrame({
             "id": view_df.get("id", pd.Series(dtype=int)),
             "tag": view_df.get("tag_path", pd.Series(dtype=str)).fillna(""),
@@ -304,14 +292,11 @@ with tab_browse:
         else:
             pretty = pretty[[" "] + [c for c in pretty.columns if c != " "]]
 
-        # … nachdem du 'pretty' gebaut hast
         pretty = pretty.copy()
 
-        # Checkbox-Spalte sicherstellen
         if " " not in pretty.columns:
             pretty.insert(0, " ", False)
 
-        # IDs sauber als int
         if not pretty["id"].empty:
             pretty["id"] = pretty["id"].astype(int)
 
@@ -336,10 +321,8 @@ with tab_browse:
             key="table_editor"
         )
 
-        # Lösch-Button unten
         spacer,save_col,del_col = st.columns([5,1,1])
 
-        # Vorbelegung aus Session-State (WICHTIG!)
         prev_checked = set(int(i) for i in st.session_state.get("checked_ids", []))
         pretty[" "] = pretty["id"].isin(prev_checked)
 
@@ -359,7 +342,6 @@ with tab_browse:
                 st.session_state.sel_id = int(next(iter(now_checked)))
             elif len(pretty) > 0:
                 st.session_state.sel_id = int(pretty.iloc[0]["id"])
-        # KEIN st.rerun() nötig
 
 
         with save_col:
@@ -376,7 +358,7 @@ with tab_browse:
 
                     new_url = (ra.get("url") or "").strip()
                     new_title = (ra.get("title") or "").strip()
-                    new_tag   = (ra.get("tag") or "").strip().strip("/")        # mappt zurück auf tag_path
+                    new_tag   = (ra.get("tag") or "").strip().strip("/")
                     new_published = (ra.get("published") or "").strip()
                     new_tags  = (ra.get("tags") or "").strip()
                     new_high  = (ra.get("highlight") or "")
@@ -419,7 +401,6 @@ with tab_browse:
 
 
 # ====== Detailansicht ======
-#with tab_detail:
     with right:
         if len(view_df) > 0 and "sel_id" in st.session_state:
             sel_id = int(st.session_state.sel_id)
@@ -466,7 +447,5 @@ with tab_new:
             insert_snippet(conn, url_in, title_in, published_in, highlight_in, summary_in, default_tag.strip().strip('/'), extra_tags)
             st.success("Snippet gespeichert. Bitte aktualisieren.")
 
-# Hinweis: Die Hotkey-Integration (Strg+P) aus deinem Background-Script kann diesen DB_PATH verwenden,
-# wobei der aktive Tag hier im UI entschieden wird. Optional können wir eine kleine REST-Bridge oder
-# eine Shared-Config (z. B. JSON-Datei) bauen, damit das Background-Script den zuletzt gewählten
-# active_tag automatisch übernimmt.
+# Hinweis: Die Hotkey-Integration (Strg+P) aus dem Background-Script kann diesen DB_PATH verwenden,
+# wobei der aktive Tag hier im UI entschieden wird.
