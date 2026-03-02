@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 from queue import Queue
 from threading import Thread
 import time
+from extract_date import extract_published
 
 try:
     from win10toast import ToastNotifier
@@ -27,7 +28,7 @@ except Exception:
 ROOT_DIR = os.path.abspath("knowledge_store")
 DB_PATH = os.path.join(ROOT_DIR, "knowledge.db")
 ACTIVE_TAG_FILE = os.path.join(ROOT_DIR, "active_tag.json")
-API_KEY = os.getenv('API_KEY')
+API_KEY = os.getenv('GROQ_API_KEY')
 print(API_KEY)
 
 # === LLM optional ===
@@ -62,7 +63,7 @@ def summarize_text(txt: str) -> str:
                 "content": prompt
             }
         ],
-        model="llama3-70b-8192"
+        model="llama-3.3-70b-versatile"
     )
 
     return chat_completion.choices[0].message.content
@@ -159,6 +160,7 @@ CREATE TABLE IF NOT EXISTS snippets (
     id INTEGER PRIMARY KEY,
     url TEXT,
     title TEXT,
+    published TIMESTAMP,
     highlight TEXT,
     summary TEXT,
     tag_path TEXT,
@@ -174,11 +176,11 @@ def get_conn():
     conn.commit()
     return conn
 
-def insert_snippet(url, title, highlight, summary, tag_path):
+def insert_snippet(url, title, published, highlight, summary, tag_path):
     conn = get_conn()
     conn.execute(
-        "INSERT INTO snippets (url, title, highlight, summary, tag_path, tags, created) VALUES (?,?,?,?,?,?,?)",
-        (url, title, highlight, summary, tag_path, "", datetime.now()),
+        "INSERT INTO snippets (url, title, published, highlight, summary, tag_path, tags, created) VALUES (?,?,?,?,?,?,?,?)",
+        (url, title, published, highlight, summary, tag_path, "", datetime.now()),
     )
     conn.commit()
     conn.close()
@@ -234,13 +236,28 @@ def get_active_url() -> str:
                 pass
         return ""
     else:
-        pyautogui.hotkey("ctrl", "l")
-        time.sleep(0.05)
-        pyautogui.hotkey("ctrl", "c")
-        time.sleep(0.05)
-        pyautogui.press("esc")
-        pyautogui.press("esc")
-        return (pyperclip.paste() or "").strip()
+        backup = pyperclip.paste()
+        url = "www.google.com"
+        try:
+            for _ in range(3):
+                pyautogui.hotkey("ctrl", "l")
+                time.sleep(0.12)
+                pyautogui.hotkey("ctrl", "c")
+                time.sleep(0.10)
+
+                candidate = (pyperclip.paste() or "").strip()
+                if candidate and candidate.startswith("http"):
+                    url = candidate
+                    break
+
+                time.sleep(0.15)
+        finally:
+            pyautogui.press("esc")
+            pyautogui.press("esc")
+            if backup is not None:
+                pyperclip.copy(backup)
+
+        return url
 
 # === Volltext der Seite holen ===
 def fetch_full_text(url: str) -> str:
@@ -306,13 +323,19 @@ def worker():
             highlight = job["highlight"]
             tag = job["tag"]
 
+
+            publ = (extract_published(url)[0])
+            published = " "
+            if hasattr(publ, "date"):
+                published = publ.date()
+
+            print("published:  ", published)
             # SCHWER: Scrape, Titel, LLM, DB
             full_text = fetch_full_text(url) if url else ""
             title = extract_title_from_url(url) if url else ""
             llm_input = (full_text or "")[:3000].rstrip()
             summary = summarize_text(llm_input) if (USE_LLM and llm_input) else ""
-
-            insert_snippet(url, title, highlight, summary, tag)  # eigene DB-Conn inside!
+            insert_snippet(url, title, published, highlight, summary, tag)  # eigene DB-Conn inside!
             notify("Snippet Listener", "Snippet gespeichert :white_check_mark:")
         except Exception as e:
             print(f"[WORKER ERROR] {e!r}")
@@ -342,14 +365,17 @@ def on_mouse_release(x, y, button, pressed):
 
         # 1) markierten Text holen (schnell)
         highlight = copy_selection()
+        time.sleep(0.08)
         if not highlight:
             notify("Snippet Listener", "Kein markierter Text gefunden.")
             return
+
 
         # 2) URL holen (schnell)
         url = get_active_url()
 
         # 3) aktiven Tag lesen (schnell)
+
         tag = read_active_tag()
 
         # 4) Job in Queue → Worker macht den Rest (scrape/LLM/DB)
