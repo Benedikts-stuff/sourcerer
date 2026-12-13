@@ -64,41 +64,6 @@ def summarize_text(txt: str) -> str:
 
     return chat_completion.choices[0].message.content
 
-def build_title_prompt(text: str) -> str:
-    prompt = f"""Du erhältst eine Zusammenfassung eines Artikels von einer Webseite. 
-                Damit Leute schnell verstehen worum es in dem Artikel geht, sollst du einen prägnanten Titel generieren. 
-                Gebe sonst keine weiteren Informationen oder Erklärungen. 
-                Gebe nur die Zusammenfassung zurück und nichts anderes.
-
-                Das ist worum es in dem Artikel geht:
-
-                {text.strip()}
-            """
-
-    return prompt
-
-def build_title(llm_output: str) -> str:
-    client = Groq(api_key=API_KEY)
-    prompt = build_title_prompt(llm_output)
-    chat_completion = client.chat.completions.create(
-        messages=[
-            {
-                "role": "system",
-                "content": (
-                    "Du bist sehr schlau und kannst daher Texte sehr schnell verstehen und Titel generieren. "
-                    "Du bekommst Texte von Webseiten, die du in einen prägnanten Titel umwandeln sollst. "
-                )
-            },
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        model="llama3-70b-8192"
-    )
-
-    return chat_completion.choices[0].message.content
-
 def build_headers(url: str, ua: str | None = None) -> dict:
     o = urlparse(url)
     referer = f"{o.scheme}://{o.netloc}/"
@@ -117,7 +82,7 @@ def build_headers(url: str, ua: str | None = None) -> dict:
         "DNT": "1",
     }
 
-def extract_title_from_url(url: str, llm_output=None) -> str:
+def extract_title_from_url(url: str) -> str:
 
     headers = build_headers(url)
 
@@ -143,8 +108,6 @@ def extract_title_from_url(url: str, llm_output=None) -> str:
             if t:
                 print("Title <>", t)
                 return t
-        if llm_output:
-            return build_title(llm_output)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS snippets (
