@@ -52,6 +52,11 @@ class DashboardTest(support.TempDataDirTestCase):
         with open(config.active_tag_file()) as f:
             self.assertEqual(json.load(f), {"active_tag": ""})
 
+    def test_keyword_with_regex_characters_does_not_crash(self):
+        self.at.text_input[0].input("(").run()
+        self.assertEqual(len(self.at.exception), 0)
+        self.assertEqual(self.metrics()["Snippets"], "0")
+
     def test_metrics_follow_keyword(self):
         self.at.text_input[0].input("sqlite").run()
         self.assertEqual(self.metrics()["Snippets"], "1")

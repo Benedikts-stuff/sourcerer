@@ -23,8 +23,8 @@ def filter_snippets(
         date_range: ``(start, end)`` dates; keeps rows *captured* (``created``)
             from ``start`` up to and including ``end``. Ignored unless it has
             exactly two elements.
-        keyword: Case-insensitive pattern searched in :data:`SEARCH_COLUMNS`
-            ('' = no filter). It is interpreted as a regular expression.
+        keyword: Case-insensitive text searched in :data:`SEARCH_COLUMNS`
+            ('' = no filter). It is matched literally, not as a regex.
         untagged_only: Keep only rows without a ``tag_path``.
     """
     out = df.copy()
@@ -41,7 +41,7 @@ def filter_snippets(
         kw = keyword.lower()
         mask = pd.Series(False, index=out.index)
         for col in SEARCH_COLUMNS:
-            mask = mask | out[col].fillna('').str.lower().str.contains(kw)
+            mask = mask | out[col].fillna('').str.lower().str.contains(kw, regex=False)
         out = out[mask]
     return out
 

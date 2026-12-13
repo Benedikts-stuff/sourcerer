@@ -45,6 +45,11 @@ class FilterSnippetsTest(unittest.TestCase):
         self.assertEqual(ids(filter_snippets(DF, keyword="example.org")), [2, 5])
         self.assertEqual(ids(filter_snippets(DF, keyword="2024")), [3, 4])
 
+    def test_keyword_is_literal_text(self):
+        self.assertEqual(ids(filter_snippets(DF, keyword="(")), [])
+        self.assertEqual(ids(filter_snippets(DF, keyword="sqlite|bike")), [])
+        self.assertEqual(ids(filter_snippets(DF, keyword="example.net")), [3])
+
     def test_filters_combine(self):
         out = filter_snippets(DF, tag="Research", date_range=(dt.date(2025, 6, 20), dt.date(2025, 6, 30)), keyword="tok")
         self.assertEqual(ids(out), [4])
