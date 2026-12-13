@@ -5,7 +5,8 @@ this script only upgrades databases created before it existed. It is safe to run
 more than once: if the column is already present, SQLite's error is reported and
 nothing changes.
 
-Usage (from the directory that contains ``knowledge_store/``)::
+Usage (from the directory that contains ``knowledge_store/``, or with
+``SOURCERER_DATA_DIR`` pointing to the data directory)::
 
     python scripts/migrate_add_published_column.py
 """
@@ -13,7 +14,7 @@ Usage (from the directory that contains ``knowledge_store/``)::
 import os
 import sqlite3
 
-ROOT_DIR = os.path.abspath("knowledge_store")
+ROOT_DIR = os.path.abspath(os.path.expanduser(os.environ.get("SOURCERER_DATA_DIR", "").strip() or "knowledge_store"))
 DB_PATH = os.path.join(ROOT_DIR, "knowledge.db")
 
 
