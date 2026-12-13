@@ -2,7 +2,7 @@
 
 import os
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime
 from typing import Iterable, Tuple
 
 import pandas as pd
@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS snippets (
     created TIMESTAMP
 );
 """
+
+# Store dates and datetimes as ISO text, exactly like sqlite3's default adapters
+# (deprecated since Python 3.12) did: "2024-03-14" and "2024-03-14 08:30:00.123456".
+sqlite3.register_adapter(date, lambda value: value.isoformat())
+sqlite3.register_adapter(datetime, lambda value: value.isoformat(" "))
 
 INSERT_SQL = (
     "INSERT INTO snippets (url, title, published, highlight, summary, tag_path, tags, created) "
