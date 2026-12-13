@@ -84,7 +84,8 @@ def render_sidebar(df_all: pd.DataFrame) -> None:
             options=[ALL_TAGS] + ([tags.UNTAGGED] if tags.UNTAGGED in counts else []) + all_paths,
             index=0,
         )
-        st.session_state.active_tag = '' if active == ALL_TAGS else ('' if active == tags.UNTAGGED else active)
+        st.session_state.untagged_only = active == tags.UNTAGGED
+        st.session_state.active_tag = '' if active in (ALL_TAGS, tags.UNTAGGED) else active
 
         tags.save_active_tag(st.session_state.active_tag or "")
 
@@ -104,7 +105,8 @@ def render_browse_tab(conn: sqlite3.Connection, df_all: pd.DataFrame, metrics_ar
     left, right = st.columns([2, 1], gap="large")
     with left:
         keyword, date_range = render_filter_bar(df_all)
-        view_df = filter_snippets(df_all, st.session_state.active_tag, date_range, keyword)
+        view_df = filter_snippets(df_all, st.session_state.active_tag, date_range, keyword,
+                                  untagged_only=st.session_state.untagged_only)
         with metrics_area:
             render_metrics(view_df, date_range)
         render_snippet_table(conn, view_df)
@@ -132,7 +134,8 @@ def render_filter_bar(df_all: pd.DataFrame) -> Tuple[str, Any]:
             if st.button("Export Excel"):
                 df_export = df_all
                 if not export_all:
-                    df_export = filter_snippets(df_export, st.session_state.active_tag, date_range, keyword)
+                    df_export = filter_snippets(df_export, st.session_state.active_tag, date_range, keyword,
+                                                untagged_only=st.session_state.untagged_only)
                 out_path = config.export_path()
                 df_export.to_excel(out_path, index=False)
                 st.success(f"Export saved: {out_path}")

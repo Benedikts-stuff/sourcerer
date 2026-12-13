@@ -13,6 +13,7 @@ def filter_snippets(
     tag: str = "",
     date_range: Optional[Sequence[Any]] = None,
     keyword: str = "",
+    untagged_only: bool = False,
 ) -> pd.DataFrame:
     """Return the rows of ``df`` that match all given filters.
 
@@ -24,10 +25,13 @@ def filter_snippets(
             exactly two elements.
         keyword: Case-insensitive pattern searched in :data:`SEARCH_COLUMNS`
             ('' = no filter). It is interpreted as a regular expression.
+        untagged_only: Keep only rows without a ``tag_path``.
     """
     out = df.copy()
     if tag:
         out = out[out['tag_path'].fillna('').str.startswith(tag)]
+    if untagged_only:
+        out = out[out['tag_path'].fillna('') == '']
     if date_range and len(date_range) == 2:
         start = pd.to_datetime(date_range[0])
         end = pd.to_datetime(date_range[1]) + pd.Timedelta(days=1)

@@ -45,6 +45,13 @@ class DashboardTest(support.TempDataDirTestCase):
         self.assertEqual(self.metrics()["Snippets"], "2")
         self.assertEqual(sorted(self.table_ids()), [1, 4])
 
+    def test_untagged_selection_shows_only_untagged(self):
+        self.at.sidebar.selectbox[0].select("(untagged)").run()
+        self.assertEqual(self.table_ids(), [5])
+        self.assertEqual(self.metrics()["Snippets"], "1")
+        with open(config.active_tag_file()) as f:
+            self.assertEqual(json.load(f), {"active_tag": ""})
+
     def test_metrics_follow_keyword(self):
         self.at.text_input[0].input("sqlite").run()
         self.assertEqual(self.metrics()["Snippets"], "1")

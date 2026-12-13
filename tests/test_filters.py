@@ -30,6 +30,9 @@ class FilterSnippetsTest(unittest.TestCase):
         self.assertEqual(ids(filter_snippets(DF, tag="Research/ML")), [1, 4])
         self.assertEqual(ids(filter_snippets(DF, tag="Research")), [1, 4])
 
+    def test_untagged_only(self):
+        self.assertEqual(ids(filter_snippets(DF, untagged_only=True)), [5])
+
     def test_date_range_includes_end_day(self):
         out = filter_snippets(DF, date_range=(dt.date(2025, 6, 25), dt.date(2025, 7, 1)))
         self.assertEqual(ids(out), [1, 2, 3])
