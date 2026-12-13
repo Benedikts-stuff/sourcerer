@@ -27,7 +27,6 @@ ROOT_DIR = os.path.abspath("knowledge_store")
 DB_PATH = os.path.join(ROOT_DIR, "knowledge.db")
 ACTIVE_TAG_FILE = os.path.join(ROOT_DIR, "active_tag.json")
 API_KEY = os.getenv('GROQ_API_KEY')
-print(API_KEY)
 
 #LLM optional
 USE_LLM = True  # auf True setzen und summarize_text() implementieren
