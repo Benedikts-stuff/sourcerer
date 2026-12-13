@@ -1,0 +1,45 @@
+"""SQLite storage for snippets (single table ``snippets``)."""
+
+import os
+import sqlite3
+from datetime import datetime
+
+from sourcerer import config
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS snippets (
+    id INTEGER PRIMARY KEY,
+    url TEXT,
+    title TEXT,
+    published TIMESTAMP,
+    highlight TEXT,
+    summary TEXT,
+    tag_path TEXT,
+    tags TEXT,
+    created TIMESTAMP
+);
+"""
+
+INSERT_SQL = (
+    "INSERT INTO snippets (url, title, published, highlight, summary, tag_path, tags, created) "
+    "VALUES (?,?,?,?,?,?,?,?)"
+)
+
+
+def connect() -> sqlite3.Connection:
+    """Open the database (creating the data directory and table if needed)."""
+    os.makedirs(config.data_dir(), exist_ok=True)
+    conn = sqlite3.connect(config.db_path())
+    conn.execute(SCHEMA)
+    conn.commit()
+    return conn
+
+
+def insert_snippet(conn: sqlite3.Connection, url: str, title: str, published, highlight: str,
+                   summary: str, tag_path: str, tags: str = "") -> None:
+    """Insert one snippet; ``created`` is set to the current local time."""
+    conn.execute(
+        INSERT_SQL,
+        (url, title, published, highlight, summary, tag_path, tags, datetime.now()),
+    )
+    conn.commit()

@@ -1,0 +1,250 @@
+"""Background capture listener.
+
+A global hotkey toggles *capture mode*. While it is active, every mouse
+release copies the current text selection, reads the URL of the active browser
+tab and the active tag, and queues a job. A worker thread enriches each job
+(publication date, title, full text, optional LLM summary) and stores it.
+"""
+
+import subprocess
+import sys
+import time
+from contextlib import closing
+from queue import Queue
+from threading import Event, Thread
+from typing import Any, Dict, Optional
+
+import pyautogui
+import pyperclip
+from pynput import keyboard, mouse
+
+from sourcerer import db
+from sourcerer.dates import extract_published
+from sourcerer.llm import USE_LLM, summarize_text
+from sourcerer.tags import read_active_tag
+from sourcerer.web import extract_title_from_url, fetch_full_text
+
+#: Characters of article text sent to the LLM.
+LLM_INPUT_CHARS = 3000
+#: Mouse releases closer together than this (seconds) are ignored.
+DEBOUNCE_S = 0.2
+
+
+# ---------------------------------------------------------------- clipboard / browser
+
+def copy_selection() -> str:
+    """Copy the current selection via the system shortcut and return it."""
+    if sys.platform == "darwin":
+        pyautogui.hotkey("command", "c")
+    else:
+        pyautogui.hotkey("ctrl", "c")
+    time.sleep(0.05)
+    return (pyperclip.paste() or "").strip()
+
+
+def get_active_url() -> str:
+    """URL of the active browser tab.
+
+    macOS: asks Google Chrome, then Safari via AppleScript ('' if neither answers).
+    Windows: focuses the address bar (Ctrl+L), copies it and restores the clipboard.
+    """
+    if sys.platform == "darwin":
+        scripts = [
+            # Google Chrome
+            r'''
+            tell application "Google Chrome"
+                if (count of windows) > 0 and (count of tabs of front window) > 0 then
+                    return URL of active tab of front window
+                end if
+            end tell
+            ''',
+            # Safari
+            r'''
+            tell application "Safari"
+                if (count of windows) > 0 then
+                    return URL of current tab of front window
+                end if
+            end tell
+            '''
+        ]
+        for scpt in scripts:
+            try:
+                out = subprocess.check_output(["osascript", "-e", scpt], text=True).strip()
+                if out and out.startswith("http"):
+                    return out
+            except subprocess.CalledProcessError:
+                pass
+        return ""
+    else:
+        backup = pyperclip.paste()
+        url = "www.google.com"
+        try:
+            for _ in range(3):
+                pyautogui.hotkey("ctrl", "l")
+                time.sleep(0.12)
+                pyautogui.hotkey("ctrl", "c")
+                time.sleep(0.10)
+
+                candidate = (pyperclip.paste() or "").strip()
+                if candidate and candidate.startswith("http"):
+                    url = candidate
+                    break
+
+                time.sleep(0.15)
+        finally:
+            pyautogui.press("esc")
+            pyautogui.press("esc")
+            if backup is not None:
+                pyperclip.copy(backup)
+
+        return url
+
+
+def notify(title: str, text: str) -> None:
+    """Show a desktop notification (falls back to printing)."""
+    system = sys.platform
+    if system == "darwin":
+        subprocess.run([
+            "osascript", "-e",
+            f'display notification "{text}" with title "{title}"'
+        ])
+    elif system.startswith("win"):
+        try:
+            from winotify import Notification, audio
+            toast = Notification(app_id="Sourcerer", title=title, msg=text, duration="short")
+            toast.set_audio(audio.Default, loop=False)
+            toast.show()
+        except Exception:
+            try:
+                import windsound; windsound.Beep(1000, 180)
+            except Exception:
+                pass
+            print(f"[NOTIFY] {title}: {text}")
+    else:
+        try:
+            subprocess.run(["notify-send", title, text])
+        except Exception:
+            print(f"[NOTIFY] {title}: {text}")
+
+
+# ---------------------------------------------------------------- worker
+
+task_q: "Queue[Optional[Dict[str, Any]]]" = Queue(maxsize=100)
+_worker_thread: Optional[Thread] = None
+
+
+def worker() -> None:
+    """Process queued capture jobs until a ``None`` job is received."""
+    while True:
+        job = task_q.get()
+        if job is None:
+            break
+        try:
+            url = job["url"]
+            highlight = job["highlight"]
+            tag = job["tag"]
+
+            publ = (extract_published(url)[0])
+            published = " "
+            if hasattr(publ, "date"):
+                published = publ.date()
+
+            print("published:  ", published)
+            full_text = fetch_full_text(url) if url else ""
+            title = extract_title_from_url(url) if url else ""
+            llm_input = (full_text or "")[:LLM_INPUT_CHARS].rstrip()
+            summary = summarize_text(llm_input) if (USE_LLM and llm_input) else ""
+            with closing(db.connect()) as conn:
+                db.insert_snippet(conn, url, title, published, highlight, summary, tag, "")
+            notify("Snippet Listener", "Snippet gespeichert :white_check_mark:")
+        except Exception as e:
+            print(f"[WORKER ERROR] {e!r}")
+        finally:
+            task_q.task_done()
+
+
+def start_worker() -> Thread:
+    """Start the background worker thread (once)."""
+    global _worker_thread
+    if _worker_thread is None or not _worker_thread.is_alive():
+        _worker_thread = Thread(target=worker, daemon=True)
+        _worker_thread.start()
+    return _worker_thread
+
+
+# ---------------------------------------------------------------- input listeners
+
+active = False
+stop_event = Event()
+_last_event_ts = 0.0
+
+
+def on_hotkey_toggle() -> None:
+    """Toggle capture mode and announce the new state."""
+    global active
+    active = not active
+    state = "aktiv" if active else "inaktiv"
+    notify("Snippet Listener", f"Modus {state}")
+
+
+def on_mouse_release(x: int, y: int, button: Any, pressed: bool) -> None:
+    """pynput mouse callback: capture the selection on button release while active."""
+    if pressed:
+        return
+    global _last_event_ts
+
+    try:
+        if not active:
+            return
+
+        now = time.time()
+        if now - _last_event_ts < DEBOUNCE_S:
+            return
+        _last_event_ts = now
+
+        highlight = copy_selection()
+        time.sleep(0.08)
+        if not highlight:
+            notify("Snippet Listener", "Kein markierter Text gefunden.")
+            return
+
+        url = get_active_url()
+
+        tag = read_active_tag()
+
+        task_q.put_nowait({"url": url, "highlight": highlight, "tag": tag})
+
+    except Exception as e:
+        print(f"[LISTENER ERROR] {e!r}")
+
+
+def run() -> None:
+    """Start the worker, the global hotkey and the mouse listener; block until stopped."""
+    start_worker()
+    if sys.platform == "darwin":
+        hotkey = keyboard.GlobalHotKeys({
+            '<cmd>+q': on_hotkey_toggle,
+        })
+        hotkey.start()
+    else:
+        hotkey = keyboard.GlobalHotKeys({
+            '<alt>+q': on_hotkey_toggle,
+        })
+        hotkey.start()
+
+    with mouse.Listener(on_click=on_mouse_release) as m_listener:
+        try:
+            while not stop_event.is_set():
+                time.sleep(0.2)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            m_listener.stop()
+            hotkey.stop()
+
+
+def main() -> None:
+    """Command-line entry point."""
+    print("Snippet Listener gestartet. Alt+q toggelt den Modus.")
+    notify("Snippet Listener", "Gestartet. Alt+q zum Aktivieren/Deaktivieren.")
+    run()
