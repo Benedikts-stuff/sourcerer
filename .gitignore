@@ -7,3 +7,4 @@ knowledge_store/
 *.xlsx
 .pytest_cache/
 .env
+demo_data/
