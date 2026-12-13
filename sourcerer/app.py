@@ -7,12 +7,12 @@ labels, keys and arguments determine widget identity; keep them stable.
 
 import sqlite3
 from typing import Any, Sequence, Tuple
-from urllib.parse import quote, urlparse
+from urllib.parse import urlparse
 
 import pandas as pd
 import streamlit as st
 
-from sourcerer import config, db, tags
+from sourcerer import config, db, tags, web
 from sourcerer.filters import filter_snippets
 from sourcerer.table import CHECK_COL, EDITABLE_COLS, build_table, compute_updates
 
@@ -225,19 +225,18 @@ def render_detail_panel(view_df: pd.DataFrame) -> None:
         if sel_id in view_df["id"].values:
             row = view_df[view_df["id"] == sel_id].iloc[0]
             title = row.get("title", "No title")
-            c1, c2, c3, c4 = st.columns([0.5, 0.5, 0.5, 0.5])
+            c1, c2, c3 = st.columns(3)
             url = str(row.get("url") or "")
             host = urlparse(url).netloc  # '' if the capture had no (absolute) URL
             with st.expander(f"{sel_id} - {title} ", expanded=True):
                 if host:
                     c1.link_button("Open page", url)
-                c2.button("Copy URL", on_click=lambda: st.session_state.setdefault("clip", row["url"]))
-                if host:
-                    c3.link_button("Site search", f'https://www.google.com/search?q=site:{host}')
-                if host and row.get("highlight"):
-                    frag = quote(str(row["highlight"]))
-                    highlight_url = url.split("#")[0]  # URL without fragment
-                    c4.link_button("Highlight", f'{highlight_url}#:~:text={frag}')
+                    c2.link_button("Site search", f'https://www.google.com/search?q=site:{host}')
+                    if row.get("highlight"):
+                        page_url = url.split("#")[0]  # URL without fragment
+                        c3.link_button("Highlight", web.make_highlight_link(page_url, str(row["highlight"])))
+                if url:
+                    st.code(url, language=None)  # has a built-in copy button
 
                 st.markdown(f"**Tag:** `{row.get('tag_path', '')}`")
                 st.markdown(f"**Title:** {row.get('title', '')}")

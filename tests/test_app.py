@@ -38,6 +38,16 @@ class DashboardTest(support.TempDataDirTestCase):
         with open(config.active_tag_file()) as f:
             self.assertEqual(json.load(f), {"active_tag": ""})
 
+    def test_detail_panel_links_and_copyable_url(self):
+        # The newest snippet (id 1) is selected by default.
+        links = {b.proto.label: b.proto.url for b in self.at.get("link_button")}
+        url = "https://example.com/blog/vector-databases-explained"
+        self.assertEqual(links["Open page"], url)
+        self.assertEqual(links["Site search"], "https://www.google.com/search?q=site:example.com")
+        self.assertTrue(links["Highlight"].startswith(url + "#:~:text=Approximate%20nearest"))
+        self.assertIn(url, [c.value for c in self.at.code])
+        self.assertNotIn("Copy URL", [b.label for b in self.at.button])
+
     def test_keyword_search_filters_table(self):
         self.at.text_input[0].input("sqlite").run()
         self.assertEqual(self.table_ids(), [3])
