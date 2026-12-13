@@ -1,14 +1,29 @@
-"""Article summaries via the Groq chat-completions API."""
+"""Optional article summaries via the Groq chat-completions API.
+
+Summaries are only requested when the ``GROQ_API_KEY`` environment variable is
+set; without it, snippets are stored without a summary.
+"""
 
 import os
+from typing import Optional
 
 from groq import Groq
 
-API_KEY = os.getenv('GROQ_API_KEY')
+API_KEY_ENV = "GROQ_API_KEY"
 MODEL = "llama-3.3-70b-versatile"
 
-# Summarise captured pages with the Groq LLM
+# Summarise captured pages with the Groq LLM (if an API key is available)
 USE_LLM = True
+
+
+def api_key() -> Optional[str]:
+    """The Groq API key from the environment, or ``None``."""
+    return os.environ.get(API_KEY_ENV) or None
+
+
+def summaries_enabled() -> bool:
+    """Whether captured pages should be summarised."""
+    return USE_LLM and api_key() is not None
 
 SYSTEM_PROMPT = (
     "Du bist sehr schlau und kannst daher Texte sher kurz und prägnant zusammenfassen. "
@@ -33,7 +48,7 @@ def build_prompt(text: str) -> str:
 
 def summarize_text(txt: str) -> str:
     """Summarise ``txt`` with the Groq model :data:`MODEL`."""
-    client = Groq(api_key=API_KEY)
+    client = Groq(api_key=api_key())
     prompt = build_prompt(txt)
     chat_completion = client.chat.completions.create(
         messages=[

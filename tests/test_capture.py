@@ -7,6 +7,7 @@ and are not exercised here.
 import contextlib
 import datetime as dt
 import io
+import os
 import sqlite3
 import unittest
 from queue import Queue
@@ -34,6 +35,8 @@ class WorkerTest(support.TempDataDirTestCase):
         )
         defaults.update(patches)
         with contextlib.ExitStack() as stack:
+            if "GROQ_API_KEY" not in os.environ:
+                stack.enter_context(mock.patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}))
             for name, value in defaults.items():
                 stack.enter_context(mock.patch.object(capture, name, value))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
@@ -50,6 +53,22 @@ class WorkerTest(support.TempDataDirTestCase):
         self.assertEqual(rows, [("https://example.org/a", "Title A", "2024-03-14", "hl", "SUMMARY(len=3000)", "Research/ML", "")])
         mocks["summarize_text"].assert_called_once()
         self.assertEqual(len(notified), 1)
+
+    def test_without_api_key_snippet_is_saved_without_summary(self):
+        with mock.patch.dict("os.environ", {"GROQ_API_KEY": ""}), \
+                mock.patch("sourcerer.llm.Groq") as groq:
+            rows, notified, _ = self.run_jobs([{"url": "https://example.org/a", "highlight": "hl", "tag": ""}],
+                                              summarize_text=capture.summarize_text)
+        groq.assert_not_called()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][4], "")
+        self.assertEqual(len(notified), 1)
+
+    def test_summary_error_does_not_lose_the_snippet(self):
+        rows, _, _ = self.run_jobs([{"url": "https://example.org/a", "highlight": "hl", "tag": ""}],
+                                   summarize_text=mock.Mock(side_effect=RuntimeError("rate limited")))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][4], "")
 
     def test_undated_page_and_empty_text(self):
         rows, _, mocks = self.run_jobs(

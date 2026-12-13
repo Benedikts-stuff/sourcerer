@@ -13,7 +13,7 @@ extruct==0.18.0
 w3lib==2.3.1
 python-dateutil==2.9.0.post0
 
-# LLM summaries (Groq API)
+# LLM summaries (optional: only used when GROQ_API_KEY is set)
 groq==0.31.0
 
 # Capture listener (global hotkey, mouse, clipboard)

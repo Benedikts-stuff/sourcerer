@@ -20,7 +20,7 @@ from pynput import keyboard, mouse
 
 from sourcerer import db
 from sourcerer.dates import extract_published
-from sourcerer.llm import USE_LLM, summarize_text
+from sourcerer.llm import summaries_enabled, summarize_text
 from sourcerer.tags import read_active_tag
 from sourcerer.web import extract_title_from_url, fetch_full_text
 
@@ -154,7 +154,7 @@ def worker() -> None:
             full_text = fetch_full_text(url) if url else ""
             title = extract_title_from_url(url) if url else ""
             llm_input = (full_text or "")[:LLM_INPUT_CHARS].rstrip()
-            summary = summarize_text(llm_input) if (USE_LLM and llm_input) else ""
+            summary = summarize_safely(llm_input) if (summaries_enabled() and llm_input) else ""
             with closing(db.connect()) as conn:
                 db.insert_snippet(conn, url, title, published, highlight, summary, tag, "")
             notify("Snippet Listener", "Snippet saved :white_check_mark:")
@@ -162,6 +162,15 @@ def worker() -> None:
             print(f"[WORKER ERROR] {e!r}")
         finally:
             task_q.task_done()
+
+
+def summarize_safely(text: str) -> str:
+    """LLM summary of ``text``; '' if the request fails (the snippet is saved anyway)."""
+    try:
+        return summarize_text(text)
+    except Exception as e:
+        print(f"[SUMMARY ERROR] {e!r}")
+        return ""
 
 
 def start_worker() -> Thread:
@@ -247,5 +256,7 @@ def run() -> None:
 def main() -> None:
     """Command-line entry point."""
     print("Snippet Listener started. Alt+q toggles capture mode.")
+    if not summaries_enabled():
+        print("GROQ_API_KEY is not set: snippets are saved without LLM summaries.")
     notify("Snippet Listener", "Started. Press Alt+q to turn capture mode on or off.")
     run()
