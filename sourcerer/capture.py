@@ -1,11 +1,13 @@
 """Background capture listener.
 
-A global hotkey toggles *capture mode*. While it is active, every mouse
+A global hotkey (Ctrl+Cmd+K on macOS, Alt+Q elsewhere; see
+:func:`hotkey_combo`) toggles *capture mode*. While it is active, every mouse
 release copies the current text selection, reads the URL of the active browser
 tab and the active tag, and queues a job. A worker thread enriches each job
 (publication date, title, full text, optional LLM summary) and stores it.
 """
 
+import os
 import subprocess
 import sys
 import time
@@ -23,6 +25,15 @@ from sourcerer.dates import extract_published
 from sourcerer.llm import summaries_enabled, summarize_text
 from sourcerer.tags import read_active_tag
 from sourcerer.web import extract_title_from_url, fetch_full_text
+
+#: Environment variable overriding the capture hotkey (pynput syntax, e.g. "<ctrl>+<shift>+k").
+HOTKEY_ENV = "SOURCERER_HOTKEY"
+#: Default hotkeys. pynput does not swallow the keys, so the focused app sees them
+#: too: they must not be bound in browsers or the OS (Cmd+Q, used before on macOS,
+#: quit the browser). Option is avoided on macOS because it changes the typed
+#: character, which pynput would then not match.
+DEFAULT_HOTKEY_MACOS = "<ctrl>+<cmd>+k"
+DEFAULT_HOTKEY_OTHER = "<alt>+q"
 
 #: Characters of article text sent to the LLM.
 LLM_INPUT_CHARS = 3000
@@ -234,19 +245,32 @@ def on_mouse_release(x: int, y: int, button: Any, pressed: bool) -> None:
         print(f"[LISTENER ERROR] {e!r}")
 
 
+def hotkey_combo() -> str:
+    """Capture hotkey in pynput syntax: ``$SOURCERER_HOTKEY`` or the platform default.
+
+    Raises:
+        SystemExit: if the override cannot be parsed by pynput.
+    """
+    combo = os.environ.get(HOTKEY_ENV, "").strip()
+    if not combo:
+        return DEFAULT_HOTKEY_MACOS if sys.platform == "darwin" else DEFAULT_HOTKEY_OTHER
+    try:
+        keyboard.HotKey.parse(combo)
+    except ValueError as e:
+        raise SystemExit(f"Invalid {HOTKEY_ENV} {combo!r}: {e}") from e
+    return combo
+
+
+def describe_hotkey(combo: str) -> str:
+    """Human-readable form of a pynput hotkey, e.g. ``Ctrl+Cmd+K``."""
+    return "+".join(part.strip("<>").capitalize() for part in combo.split("+"))
+
+
 def run() -> None:
     """Start the worker, the global hotkey and the mouse listener; block until stopped."""
     start_worker()
-    if sys.platform == "darwin":
-        hotkey = keyboard.GlobalHotKeys({
-            '<cmd>+q': on_hotkey_toggle,
-        })
-        hotkey.start()
-    else:
-        hotkey = keyboard.GlobalHotKeys({
-            '<alt>+q': on_hotkey_toggle,
-        })
-        hotkey.start()
+    hotkey = keyboard.GlobalHotKeys({hotkey_combo(): on_hotkey_toggle})
+    hotkey.start()
 
     with mouse.Listener(on_click=on_mouse_release) as m_listener:
         try:
@@ -261,8 +285,9 @@ def run() -> None:
 
 def main() -> None:
     """Command-line entry point."""
-    print("Snippet Listener started. Alt+q toggles capture mode.")
+    shortcut = describe_hotkey(hotkey_combo())
+    print(f"Snippet Listener started. {shortcut} toggles capture mode.")
     if not summaries_enabled():
         print("GROQ_API_KEY is not set: snippets are saved without LLM summaries.")
-    notify("Snippet Listener", "Started. Press Alt+q to turn capture mode on or off.")
+    notify("Snippet Listener", f"Started. Press {shortcut} to turn capture mode on or off.")
     run()
