@@ -37,10 +37,6 @@ def main() -> None:
 
     tab_browse, tab_new = st.tabs(["Browse", "Add Snippet"])
 
-    if "visibility" not in st.session_state:
-        st.session_state.visibility = "visible"
-        st.session_state.disabled = False
-
     render_sidebar(df_all)
 
     with tab_browse:
@@ -133,7 +129,6 @@ def render_filter_bar(df_all: pd.DataFrame) -> Tuple[str, Any]:
             keyword = st.text_input(
                 "Keyword search",
                 label_visibility="collapsed",
-                disabled=st.session_state.disabled,
                 placeholder="Keyword search",
             )
         with c2:
