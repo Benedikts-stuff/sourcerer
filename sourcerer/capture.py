@@ -117,7 +117,8 @@ def notify(title: str, text: str) -> None:
             toast.show()
         except Exception:
             try:
-                import windsound; windsound.Beep(1000, 180)
+                import winsound
+                winsound.Beep(1000, 180)
             except Exception:
                 pass
             print(f"[NOTIFY] {title}: {text}")

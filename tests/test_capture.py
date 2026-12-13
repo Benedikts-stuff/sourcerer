@@ -144,5 +144,17 @@ class WindowsUrlTest(unittest.TestCase):
         copy.assert_called_once_with("previous clipboard")
 
 
+@unittest.skipIf(capture is None, "capture module needs a desktop session")
+class NotifyTest(unittest.TestCase):
+    def test_windows_falls_back_to_beep_and_print(self):
+        winsound = mock.Mock()
+        with mock.patch.object(capture.sys, "platform", "win32"), \
+                mock.patch.dict("sys.modules", {"winotify": None, "winsound": winsound}), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            capture.notify("Title", "Text")
+        winsound.Beep.assert_called_once_with(1000, 180)
+        self.assertIn("[NOTIFY] Title: Text", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
