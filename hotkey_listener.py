@@ -9,7 +9,6 @@ from datetime import datetime
 import re, requests
 from bs4 import BeautifulSoup
 import pyautogui
-#pyautogui.PAUSE = 0.02
 import sys
 import pygetwindow as gw
 from urllib.parse import urlparse

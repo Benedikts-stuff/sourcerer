@@ -16,7 +16,6 @@ from typing import Dict, List, Tuple
 
 import pandas as pd
 import streamlit as st
-#from st_aggrid import AgGrid, GridOptionsBuilder, GridUpdateMode, JsCode
 
 # ====== Einstellungen ======
 ROOT_DIR = os.path.abspath("knowledge_store")
@@ -172,8 +171,6 @@ k4.metric("Ohne Tag", (view_df["tag_path"].fillna("")=="").sum())
 
 
 # --- Tabs: Browse / Detail / Neu ---
-#st.tabs([" "])
-# Wenn ich Detail tab will hier einfügen
 tab_browse, tab_new = st.tabs(["Browse", "Manual New Snippet"])
 
 if "visibility" not in st.session_state:
@@ -446,6 +443,3 @@ with tab_new:
         if st.button("Speichern (manuell)", use_container_width=True):
             insert_snippet(conn, url_in, title_in, published_in, highlight_in, summary_in, default_tag.strip().strip('/'), extra_tags)
             st.success("Snippet gespeichert. Bitte aktualisieren.")
-
-# Hinweis: Die Hotkey-Integration (Strg+P) aus dem Background-Script kann diesen DB_PATH verwenden,
-# wobei der aktive Tag hier im UI entschieden wird.

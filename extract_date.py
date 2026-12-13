@@ -153,5 +153,3 @@ def extract_published(url, html=None):
     candidates.sort(key=_key, reverse=True)
     top = candidates[0]
     return top[2], top[3], candidates
-
-#print((extract_published('https://www.freightwaves.com/news/borderlands-mexico-us-trade-with-mexico-tops-73b-in-june')[0]).date())
