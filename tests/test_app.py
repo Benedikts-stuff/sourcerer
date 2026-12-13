@@ -29,6 +29,8 @@ class DashboardTest(support.TempDataDirTestCase):
     def test_initial_page(self):
         self.assertEqual(len(self.at.exception), 0)
         self.assertEqual(self.metrics()["Snippets"], "5")
+        self.assertEqual(self.metrics()["Distinct Tags"], "4")  # the untagged snippet is not a tag
+        self.assertEqual(self.metrics()["Untagged"], "1")
         self.assertEqual(sorted(self.table_ids()), [1, 2, 3, 4, 5])
         tree = self.at.sidebar.markdown[0].value
         self.assertIn("- **Research** (2)", tree)

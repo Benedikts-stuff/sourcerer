@@ -65,8 +65,9 @@ def render_metrics(view_df: pd.DataFrame, date_range: Sequence[Any]) -> None:
         label = "Last 7 days"
 
     k2.metric(label, count)
-    k3.metric("Distinct Tags", view_df["tag_path"].fillna("").nunique())
-    k4.metric("Untagged", (view_df["tag_path"].fillna("") == "").sum())
+    tag_paths = view_df["tag_path"].fillna("")
+    k3.metric("Distinct Tags", tag_paths[tag_paths != ""].nunique())
+    k4.metric("Untagged", (tag_paths == "").sum())
 
 
 def render_sidebar(df_all: pd.DataFrame) -> None:
