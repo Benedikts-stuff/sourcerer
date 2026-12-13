@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 from queue import Queue
 from threading import Thread
 import time
-from extract_date import extract_published
+from sourcerer.dates import extract_published
 
 try:
     from win10toast import ToastNotifier
