@@ -3,6 +3,9 @@
 import os
 import sqlite3
 from datetime import datetime
+from typing import Iterable, Tuple
+
+import pandas as pd
 
 from sourcerer import config
 
@@ -42,4 +45,32 @@ def insert_snippet(conn: sqlite3.Connection, url: str, title: str, published, hi
         INSERT_SQL,
         (url, title, published, highlight, summary, tag_path, tags, datetime.now()),
     )
+    conn.commit()
+
+
+def load_snippets(conn: sqlite3.Connection) -> pd.DataFrame:
+    """All snippets, newest first (an empty frame if the query fails)."""
+    try:
+        df = pd.read_sql_query(
+            "SELECT id, title, url, published, highlight, summary, tag_path, tags, created FROM snippets ORDER BY created DESC",
+            conn,
+        )
+    except Exception:
+        df = pd.DataFrame(columns=["id","title", "published","url","highlight","summary","tag_path","tags","created"])
+    return df
+
+
+def update_snippets(conn: sqlite3.Connection, updates: Iterable[Tuple]) -> None:
+    """Apply ``(id, url, title, published, tag_path, tags, highlight, summary)`` updates."""
+    for (_id, url, t, published, tag_path, tags_csv, high, summ) in updates:
+        conn.execute(
+            "UPDATE snippets SET url=?, title=?, published=?, tag_path=?, tags=?, highlight=?, summary=? WHERE id=?",
+            (url, t, published, tag_path, tags_csv, high, summ, int(_id)),
+        )
+    conn.commit()
+
+
+def delete_snippets(conn: sqlite3.Connection, ids: Iterable) -> None:
+    """Delete the snippets with the given ids."""
+    conn.executemany("DELETE FROM snippets WHERE id = ?", [(int(i),) for i in ids])
     conn.commit()
