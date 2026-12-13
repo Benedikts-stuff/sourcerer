@@ -1,0 +1,106 @@
+"""Capture listener logic with clipboard, browser, network and LLM mocked out.
+
+The real global hotkey / mouse hooks need a desktop session and OS permissions
+and are not exercised here.
+"""
+
+import contextlib
+import datetime as dt
+import io
+import sqlite3
+import unittest
+from queue import Queue
+from unittest import mock
+
+import support
+
+try:
+    from sourcerer import capture
+except Exception:  # pragma: no cover - e.g. no display on Linux CI
+    capture = None
+from sourcerer import config
+
+
+@unittest.skipIf(capture is None, "capture module needs a desktop session")
+class WorkerTest(support.TempDataDirTestCase):
+    def run_jobs(self, jobs, **patches):
+        notified = []
+        defaults = dict(
+            extract_published=mock.Mock(return_value=(dt.datetime(2024, 3, 14, 8, 30, tzinfo=dt.timezone.utc), 0.95, [])),
+            fetch_full_text=mock.Mock(return_value="Full article text " * 300),
+            extract_title_from_url=mock.Mock(return_value="Title A"),
+            summarize_text=mock.Mock(side_effect=lambda t: f"SUMMARY(len={len(t)})"),
+            notify=mock.Mock(side_effect=lambda a, b: notified.append(b)),
+        )
+        defaults.update(patches)
+        with contextlib.ExitStack() as stack:
+            for name, value in defaults.items():
+                stack.enter_context(mock.patch.object(capture, name, value))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            capture.start_worker()
+            for job in jobs:
+                capture.task_q.put(job)
+            capture.task_q.join()
+        with sqlite3.connect(config.db_path()) as conn:
+            rows = conn.execute("SELECT url, title, published, highlight, summary, tag_path, tags FROM snippets").fetchall()
+        return rows, notified, defaults
+
+    def test_job_is_enriched_and_stored(self):
+        rows, notified, mocks = self.run_jobs([{"url": "https://example.org/a", "highlight": "hl", "tag": "Research/ML"}])
+        self.assertEqual(rows, [("https://example.org/a", "Title A", "2024-03-14", "hl", "SUMMARY(len=3000)", "Research/ML", "")])
+        mocks["summarize_text"].assert_called_once()
+        self.assertEqual(len(notified), 1)
+
+    def test_undated_page_and_empty_text(self):
+        rows, _, mocks = self.run_jobs(
+            [{"url": "https://example.org/b", "highlight": "hl", "tag": ""}],
+            extract_published=mock.Mock(return_value=(None, 0.0, [])),
+            fetch_full_text=mock.Mock(return_value=""),
+        )
+        self.assertEqual(rows[0][2], " ")
+        self.assertEqual(rows[0][4], "")
+        mocks["summarize_text"].assert_not_called()
+
+
+@unittest.skipIf(capture is None, "capture module needs a desktop session")
+class ListenerTest(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(setattr, capture, "active", capture.active)
+        self.addCleanup(setattr, capture, "_last_event_ts", capture._last_event_ts)
+
+    def test_hotkey_toggles_mode(self):
+        capture.active = False
+        with mock.patch.object(capture, "notify") as notify:
+            capture.on_hotkey_toggle()
+            self.assertTrue(capture.active)
+            capture.on_hotkey_toggle()
+            self.assertFalse(capture.active)
+        self.assertEqual(notify.call_count, 2)
+
+    def test_mouse_release_queues_job_with_debounce(self):
+        q = Queue()
+        times = iter([100.0, 100.1, 100.5, 101.0])
+        with mock.patch.object(capture, "task_q", q), \
+                mock.patch.object(capture, "notify") as notify, \
+                mock.patch.object(capture, "copy_selection", side_effect=["one", "two", ""]), \
+                mock.patch.object(capture, "get_active_url", return_value="https://example.org/x"), \
+                mock.patch.object(capture, "read_active_tag", return_value="Tag/A"), \
+                mock.patch.object(capture.time, "time", side_effect=lambda: next(times)), \
+                mock.patch.object(capture.time, "sleep"):
+            capture.active = True
+            capture._last_event_ts = 0.0
+            capture.on_mouse_release(0, 0, None, True)   # button press: ignored
+            capture.on_mouse_release(0, 0, None, False)  # captured
+            capture.on_mouse_release(0, 0, None, False)  # within 0.2 s: ignored
+            capture.on_mouse_release(0, 0, None, False)  # captured
+            capture.on_mouse_release(0, 0, None, False)  # nothing selected
+            capture.active = False
+            capture.on_mouse_release(0, 0, None, False)  # inactive: ignored
+        jobs = [q.get() for _ in range(q.qsize())]
+        self.assertEqual([j["highlight"] for j in jobs], ["one", "two"])
+        self.assertEqual(jobs[0], {"url": "https://example.org/x", "highlight": "one", "tag": "Tag/A"})
+        notify.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,60 @@
+"""Headless dashboard tests with Streamlit's AppTest on a seeded demo database."""
+
+import json
+import os
+import sqlite3
+
+from streamlit.testing.v1 import AppTest
+
+import support
+from sourcerer import config
+
+
+class DashboardTest(support.TempDataDirTestCase):
+    def setUp(self):
+        super().setUp()
+        self.seed_demo()
+        self.at = AppTest.from_file(support.MAIN_SCRIPT, default_timeout=60)
+        self.at.run()
+
+    def metrics(self):
+        return {m.label: m.value for m in self.at.metric}
+
+    def table_ids(self):
+        return [int(i) for i in self.at.get("arrow_data_frame")[0].value["id"]]
+
+    def button(self, label):
+        return next(b for b in self.at.button if b.label == label)
+
+    def test_initial_page(self):
+        self.assertEqual(len(self.at.exception), 0)
+        self.assertEqual(self.metrics()["Snippets"], "5")
+        self.assertEqual(sorted(self.table_ids()), [1, 2, 3, 4, 5])
+        tree = self.at.sidebar.markdown[0].value
+        self.assertIn("- **Research** (2)", tree)
+        self.assertIn("    - **ML** (2)", tree)
+        with open(config.active_tag_file()) as f:
+            self.assertEqual(json.load(f), {"active_tag": ""})
+
+    def test_keyword_search_filters_table(self):
+        self.at.text_input[0].input("sqlite").run()
+        self.assertEqual(self.table_ids(), [3])
+
+    def test_manual_snippet_is_saved(self):
+        inputs = {t.label: t for t in self.at.text_input}
+        inputs["URL"].input("https://example.com/manual")
+        inputs["Titel"].input("Manual Entry")
+        self.button("Speichern (manuell)").click().run()
+        self.assertEqual(len(self.at.exception), 0)
+        with sqlite3.connect(config.db_path()) as conn:
+            titles = [r[0] for r in conn.execute("SELECT title FROM snippets")]
+        self.assertIn("Manual Entry", titles)
+
+    def test_excel_export(self):
+        self.button("Export Excel").click().run()
+        self.assertTrue(os.path.isfile(config.export_path()))
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()
