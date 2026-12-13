@@ -27,8 +27,8 @@ DB_PATH = os.path.join(ROOT_DIR, "knowledge.db")
 ACTIVE_TAG_FILE = os.path.join(ROOT_DIR, "active_tag.json")
 API_KEY = os.getenv('GROQ_API_KEY')
 
-#LLM optional
-USE_LLM = True  # auf True setzen und summarize_text() implementieren
+# Summarise captured pages with the Groq LLM
+USE_LLM = True
 def build_prompt(text: str) -> str:
     prompt= f"""Du erhältst einen Artikel von einer Webseite. Viele Leute vergessen schnell worum es in dem Artikel ging da er zu lang ist.
                 Fasse den Artikel in 3 bis maximal 5 kurzen Sätzen zusammen. Gebe sonst keine weiteren Informationen oder Erklärungen. 
@@ -110,7 +110,7 @@ def build_headers(url: str, ua: str | None = None) -> dict:
         ),
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
         "Accept-Language": "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7",
-        # 'br' nur senden, wenn du Brotli-Decode installiert hast
+        # only advertise 'br' if a Brotli decoder is installed
         "Accept-Encoding": "gzip, deflate",
         "Connection": "keep-alive",
         "Referer": referer,
@@ -318,7 +318,7 @@ def worker():
             title = extract_title_from_url(url) if url else ""
             llm_input = (full_text or "")[:3000].rstrip()
             summary = summarize_text(llm_input) if (USE_LLM and llm_input) else ""
-            insert_snippet(url, title, published, highlight, summary, tag)  # eigene DB-Conn inside!
+            insert_snippet(url, title, published, highlight, summary, tag)  # opens its own DB connection
             notify("Snippet Listener", "Snippet gespeichert :white_check_mark:")
         except Exception as e:
             print(f"[WORKER ERROR] {e!r}")

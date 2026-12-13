@@ -1,11 +1,11 @@
-# === Smart Knowledge Snippet Collector (Single-DB + Hierarchische Tags) ===
-# Funktionen:
-# - Eine zentrale SQLite-DB (knowledge.db)
-# - Hierarchische Tags (z. B. "Strategy/AI/Healthcare")
-# - Tag-Baum in der Sidebar mit Counts
-# - Auswahl eines aktiven Tags (Filter + Standard für neue Einträge)
-# - Tabellen-View mit gekürzter, gut lesbarer Summary/Highlights
-# - Suche (Keyword, Datum), Export nach Excel (gesamt/aktueller Filter)
+# === Smart Knowledge Snippet Collector (single DB + hierarchical tags) ===
+# Features:
+# - One central SQLite database (knowledge.db)
+# - Hierarchical tags (e.g. "Strategy/AI/Healthcare")
+# - Tag tree with counts in the sidebar
+# - Active tag selection (filter + default for new entries)
+# - Table view with shortened, readable summaries/highlights
+# - Search (keyword, date), Excel export (whole DB or current filter)
 
 import os
 import sqlite3
@@ -17,7 +17,7 @@ from typing import Dict, List, Tuple
 import pandas as pd
 import streamlit as st
 
-# ====== Einstellungen ======
+# ====== Settings ======
 ROOT_DIR = os.path.abspath("knowledge_store")
 DB_PATH = os.path.join(ROOT_DIR, "knowledge.db")
 ACTIVE_TAG_FILE = os.path.join(ROOT_DIR, "active_tag.json")
@@ -68,7 +68,7 @@ def insert_snippet(conn, url: str, title: str, published: str, highlight: str, s
     )
     conn.commit()
 
-# ====== Tag-Baum ======
+# ====== Tag tree ======
 def build_tag_tree(paths: List[str]) -> Dict:
     tree: Dict = {}
     for p in [x for x in paths if x]:
@@ -122,7 +122,7 @@ def render_tree_markdown(tree: Dict, counts: Dict[str,int], level: int = 0) -> s
 
 # ====== UI State ======
 if 'active_tag' not in st.session_state:
-    st.session_state.active_tag = ''  # leer = alle
+    st.session_state.active_tag = ''  # empty = all
 
 st.set_page_config(page_title="Knowledge Snippets", layout="wide")
 st.title("Knowledge Snippets – Tags & Overview")
@@ -134,7 +134,7 @@ date_range = st.session_state.get("date_range", [])
 keyword = st.session_state.get("keyword", "")
 active_tag = st.session_state.active_tag
 
-# view_df bauen
+# build view_df
 view_df = df_all.copy()
 if active_tag:
     view_df = view_df[view_df['tag_path'].fillna('').str.startswith(active_tag)]
@@ -170,14 +170,14 @@ k3.metric("Distinct Tags", view_df["tag_path"].fillna("").nunique())
 k4.metric("Ohne Tag", (view_df["tag_path"].fillna("")=="").sum())
 
 
-# --- Tabs: Browse / Detail / Neu ---
+# --- Tabs: Browse / New ---
 tab_browse, tab_new = st.tabs(["Browse", "Manual New Snippet"])
 
 if "visibility" not in st.session_state:
     st.session_state.visibility = "visible"
     st.session_state.disabled = False
 
-# ====== Sidebar: Tag-Baum & Steuerung ======
+# ====== Sidebar: tag tree & controls ======
 with st.sidebar:
     with st.expander("Tag‑Baum", expanded=True):
         tree = build_tag_tree(df_all.get('tag_path', pd.Series(dtype=str)).fillna('').tolist())
@@ -327,14 +327,14 @@ with tab_browse:
         added = now_checked - prev_checked
         removed = prev_checked - now_checked
 
-        # Persistieren – damit die Häkchen beim nächsten Run wieder gesetzt sind
+        # Persist so the checkmarks are restored on the next run
         st.session_state.checked_ids = list(now_checked)
 
-        # Zuletzt angeklickte Zeile gewinnt
+        # The most recently checked row wins
         if added:
             st.session_state.sel_id = int(next(iter(added)))
         elif st.session_state.get("sel_id") not in now_checked:
-            # Fallbacks, falls aktive ID abgewählt/weggefiltert wurde
+            # Fallbacks if the active id was unchecked or filtered out
             if now_checked:
                 st.session_state.sel_id = int(next(iter(now_checked)))
             elif len(pretty) > 0:
@@ -343,7 +343,7 @@ with tab_browse:
 
         with save_col:
             if st.button(":floppy_disk: speichern", use_container_width=True, key="btn_save_edits"):
-                # Vorher/Nachher vergleichen und nur geänderte Zeilen updaten
+                # Compare before/after and only update changed rows
                 before = pretty.set_index("id")
                 after  = edited.set_index("id")
                 common_ids = before.index.intersection(after.index)
@@ -397,7 +397,7 @@ with tab_browse:
                     st.rerun()
 
 
-# ====== Detailansicht ======
+# ====== Detail view ======
     with right:
         if len(view_df) > 0 and "sel_id" in st.session_state:
             sel_id = int(st.session_state.sel_id)
@@ -411,7 +411,7 @@ with tab_browse:
                     c3.link_button("Suche", f'https://www.google.com/search?q=site:{row["url"].split("/")[2]}')
                     if row.get("highlight"):
                         frag = urllib.parse.quote(str(row["highlight"]))
-                        highlight_url = row["url"].split("#")[0]  # URL ohne Fragment
+                        highlight_url = row["url"].split("#")[0]  # URL without fragment
                         c4.link_button("Highlight", f'{highlight_url}#:~:text={frag}')
 
                     st.markdown(f"**Tag:** `{row.get('tag_path', '')}`")
@@ -426,7 +426,7 @@ with tab_browse:
         else:
             st.info("Keine Einträge für diesen Filter.")
 
-# ====== Neues Snippet manuell hinzufügen ======
+# ====== Add a snippet manually ======
 with tab_new:
     st.subheader("Neues Snippet hinzufügen")
     col_a, col_b = st.columns([2,1])
