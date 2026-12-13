@@ -46,7 +46,8 @@ def get_active_url() -> str:
     """URL of the active browser tab.
 
     macOS: asks Google Chrome, then Safari via AppleScript ('' if neither answers).
-    Windows: focuses the address bar (Ctrl+L), copies it and restores the clipboard.
+    Windows: focuses the address bar (Ctrl+L), copies it and restores the clipboard
+    ('' if no http(s) URL could be read).
     """
     if sys.platform == "darwin":
         scripts = [
@@ -77,7 +78,7 @@ def get_active_url() -> str:
         return ""
     else:
         backup = pyperclip.paste()
-        url = "www.google.com"
+        url = ""
         try:
             for _ in range(3):
                 pyautogui.hotkey("ctrl", "l")

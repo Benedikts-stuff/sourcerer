@@ -102,5 +102,28 @@ class ListenerTest(unittest.TestCase):
         notify.assert_called_once()
 
 
+@unittest.skipIf(capture is None, "capture module needs a desktop session")
+class WindowsUrlTest(unittest.TestCase):
+    def active_url(self, clipboard_values):
+        with mock.patch.object(capture.sys, "platform", "win32"), \
+                mock.patch.object(capture, "pyautogui") as gui, \
+                mock.patch.object(capture.pyperclip, "paste", side_effect=clipboard_values), \
+                mock.patch.object(capture.pyperclip, "copy") as copy, \
+                mock.patch.object(capture.time, "sleep"):
+            url = capture.get_active_url()
+        return url, gui, copy
+
+    def test_reads_address_bar_and_restores_clipboard(self):
+        url, gui, copy = self.active_url(["previous clipboard", "https://example.org/page"])
+        self.assertEqual(url, "https://example.org/page")
+        gui.hotkey.assert_any_call("ctrl", "l")
+        copy.assert_called_once_with("previous clipboard")
+
+    def test_returns_empty_string_when_no_url_found(self):
+        url, gui, copy = self.active_url(["previous clipboard", "not a url", "", "still not"])
+        self.assertEqual(url, "")
+        copy.assert_called_once_with("previous clipboard")
+
+
 if __name__ == "__main__":
     unittest.main()
