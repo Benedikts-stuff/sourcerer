@@ -156,7 +156,7 @@ def worker() -> None:
             summary = summarize_text(llm_input) if (USE_LLM and llm_input) else ""
             with closing(db.connect()) as conn:
                 db.insert_snippet(conn, url, title, published, highlight, summary, tag, "")
-            notify("Snippet Listener", "Snippet gespeichert :white_check_mark:")
+            notify("Snippet Listener", "Snippet saved :white_check_mark:")
         except Exception as e:
             print(f"[WORKER ERROR] {e!r}")
         finally:
@@ -183,8 +183,8 @@ def on_hotkey_toggle() -> None:
     """Toggle capture mode and announce the new state."""
     global active
     active = not active
-    state = "aktiv" if active else "inaktiv"
-    notify("Snippet Listener", f"Modus {state}")
+    state = "on" if active else "off"
+    notify("Snippet Listener", f"Capture mode {state}")
 
 
 def on_mouse_release(x: int, y: int, button: Any, pressed: bool) -> None:
@@ -205,7 +205,7 @@ def on_mouse_release(x: int, y: int, button: Any, pressed: bool) -> None:
         highlight = copy_selection()
         time.sleep(0.08)
         if not highlight:
-            notify("Snippet Listener", "Kein markierter Text gefunden.")
+            notify("Snippet Listener", "No text selected.")
             return
 
         url = get_active_url()
@@ -245,6 +245,6 @@ def run() -> None:
 
 def main() -> None:
     """Command-line entry point."""
-    print("Snippet Listener gestartet. Alt+q toggelt den Modus.")
-    notify("Snippet Listener", "Gestartet. Alt+q zum Aktivieren/Deaktivieren.")
+    print("Snippet Listener started. Alt+q toggles capture mode.")
+    notify("Snippet Listener", "Started. Press Alt+q to turn capture mode on or off.")
     run()

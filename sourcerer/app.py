@@ -16,6 +16,9 @@ from sourcerer import config, db, tags
 from sourcerer.filters import filter_snippets
 from sourcerer.table import CHECK_COL, EDITABLE_COLS, build_table, compute_updates
 
+#: Active-tag option that shows all snippets.
+ALL_TAGS = "(all)"
+
 
 def main() -> None:
     """Render the dashboard (called on every Streamlit rerun)."""
@@ -34,7 +37,7 @@ def main() -> None:
     view_df = filter_snippets(df_all, st.session_state.active_tag, date_range, keyword)
     render_metrics(view_df, date_range)
 
-    tab_browse, tab_new = st.tabs(["Browse", "Manual New Snippet"])
+    tab_browse, tab_new = st.tabs(["Browse", "Add Snippet"])
 
     if "visibility" not in st.session_state:
         st.session_state.visibility = "visible"
@@ -61,17 +64,17 @@ def render_metrics(view_df: pd.DataFrame, date_range: Sequence[Any]) -> None:
     else:
         since = pd.Timestamp.today() - pd.Timedelta(days=7)
         count = (created >= since).sum()
-        label = "Letzte 7 Tage"
+        label = "Last 7 days"
 
     k2.metric(label, count)
     k3.metric("Distinct Tags", view_df["tag_path"].fillna("").nunique())
-    k4.metric("Ohne Tag", (view_df["tag_path"].fillna("") == "").sum())
+    k4.metric("Untagged", (view_df["tag_path"].fillna("") == "").sum())
 
 
 def render_sidebar(df_all: pd.DataFrame) -> None:
     """Tag tree with counts and the active-tag selector (persisted for the listener)."""
     with st.sidebar:
-        with st.expander("Tag‑Baum", expanded=True):
+        with st.expander("Tag tree", expanded=True):
             tree = tags.build_tag_tree(df_all.get('tag_path', pd.Series(dtype=str)).fillna('').tolist())
             counts = tags.collect_path_counts(df_all)
             st.markdown(tags.render_tree_markdown(tree, counts))
@@ -79,19 +82,19 @@ def render_sidebar(df_all: pd.DataFrame) -> None:
         all_paths = tags.list_all_paths(tree)
 
         active = st.selectbox(
-            "Aktiver Tag",
-            options=["(alle)"] + ([tags.UNTAGGED] if tags.UNTAGGED in counts else []) + all_paths,
+            "Active tag",
+            options=[ALL_TAGS] + ([tags.UNTAGGED] if tags.UNTAGGED in counts else []) + all_paths,
             index=0,
         )
-        st.session_state.active_tag = '' if active == '(alle)' else ('' if active == tags.UNTAGGED else active)
+        st.session_state.active_tag = '' if active == ALL_TAGS else ('' if active == tags.UNTAGGED else active)
 
         tags.save_active_tag(st.session_state.active_tag or "")
 
-        st.caption("Optional: neuen Pfad setzen")
-        new_tag_path = st.text_input("z. B. Strategy/AI/Healthcare")
-        if st.button("➕ Aktiven Tag auf neuen Pfad setzen", use_container_width=True) and new_tag_path.strip():
+        st.caption("Optional: set a new path")
+        new_tag_path = st.text_input("e.g. Strategy/AI/Healthcare")
+        if st.button("➕ Set active tag to new path", use_container_width=True) and new_tag_path.strip():
             st.session_state.active_tag = new_tag_path.strip().strip('/')
-            st.success(f"Aktiver Tag ist jetzt: {st.session_state.active_tag}")
+            st.success(f"Active tag is now: {st.session_state.active_tag}")
             tags.save_active_tag(st.session_state.active_tag or "")
 
 
@@ -112,15 +115,16 @@ def render_filter_bar(df_all: pd.DataFrame) -> Tuple[str, Any]:
     with st.container():
         c1, c2, c3, c4, c5 = st.columns([2, 2, 2, 1, 0.5])
         with c1:
-            keyword = st.text_input("",
+            keyword = st.text_input(
+                "Keyword search",
                 label_visibility="collapsed",
                 disabled=st.session_state.disabled,
-                placeholder='Keyword Search',
+                placeholder="Keyword search",
             )
         with c2:
             date_range = st.date_input(" ", [], label_visibility="collapsed", key="date_range")
         with c3:
-            export_all = st.checkbox("Gesamte DB exportieren", value=False)
+            export_all = st.checkbox("Export whole DB", value=False)
         with c4:
             if st.button("Export Excel"):
                 df_export = df_all
@@ -128,7 +132,7 @@ def render_filter_bar(df_all: pd.DataFrame) -> Tuple[str, Any]:
                     df_export = filter_snippets(df_export, st.session_state.active_tag, date_range, keyword)
                 out_path = config.export_path()
                 df_export.to_excel(out_path, index=False)
-                st.success(f"Export gespeichert: {out_path}")
+                st.success(f"Export saved: {out_path}")
         with c5:
             if st.button("↻", key="btn_refresh", use_container_width=True):
                 st.rerun()
@@ -147,10 +151,10 @@ def render_snippet_table(conn: sqlite3.Connection, view_df: pd.DataFrame) -> Non
         column_config={
             " ": st.column_config.CheckboxColumn(required=False),
             "url": st.column_config.TextColumn("url"),
-            "title": st.column_config.TextColumn("Titel"),
-            "tag": st.column_config.TextColumn("Tag-Pfad"),
+            "title": st.column_config.TextColumn("Title"),
+            "tag": st.column_config.TextColumn("Tag path"),
             "published": st.column_config.TextColumn("Publication Date"),
-            "tags": st.column_config.TextColumn("Zusätzliche Tags (CSV)"),
+            "tags": st.column_config.TextColumn("Extra tags (CSV)"),
             "highlight": st.column_config.TextColumn("Highlight"),
             "summary": st.column_config.TextColumn("Summary"),
         },
@@ -178,23 +182,23 @@ def render_snippet_table(conn: sqlite3.Connection, view_df: pd.DataFrame) -> Non
             st.session_state.sel_id = int(table.iloc[0]["id"])
 
     with save_col:
-        if st.button(":floppy_disk: speichern", use_container_width=True, key="btn_save_edits"):
+        if st.button(":floppy_disk: Save", use_container_width=True, key="btn_save_edits"):
             updates = compute_updates(table, edited)
             if updates:
                 db.update_snippets(conn, updates)
-                st.toast(f"{len(updates)} Eintrag/Einträge aktualisiert.")
+                st.toast(f"{len(updates)} snippet(s) updated.")
                 st.rerun()
             else:
-                st.toast("Keine Änderungen erkannt.", icon="🤖")
+                st.toast("No changes detected.", icon="🤖")
 
     with del_col:
-        if st.button("🗑️ Löschen", use_container_width=True):
+        if st.button("🗑️ Delete", use_container_width=True):
             to_delete = edited.loc[edited[CHECK_COL] == True, "id"].tolist()  # noqa: E712
             if not to_delete:
-                st.toast("Keine Zeilen angehakt.", icon="⚠️")
+                st.toast("No rows checked.", icon="⚠️")
             else:
                 db.delete_snippets(conn, to_delete)
-                st.toast(f"{len(to_delete)} Eintrag/Einträge gelöscht.")
+                st.toast(f"{len(to_delete)} snippet(s) deleted.")
                 st.rerun()
 
 
@@ -204,45 +208,45 @@ def render_detail_panel(view_df: pd.DataFrame) -> None:
         sel_id = int(st.session_state.sel_id)
         if sel_id in view_df["id"].values:
             row = view_df[view_df["id"] == sel_id].iloc[0]
-            title = row.get("title", "Kein Titel")
+            title = row.get("title", "No title")
             c1, c2, c3, c4 = st.columns([0.5, 0.5, 0.5, 0.5])
             with st.expander(f"{sel_id} - {title} ", expanded=True):
-                c1.link_button("Seite öffnen", row["url"])
-                c2.button("URL kopieren", on_click=lambda: st.session_state.setdefault("clip", row["url"]))
-                c3.link_button("Suche", f'https://www.google.com/search?q=site:{row["url"].split("/")[2]}')
+                c1.link_button("Open page", row["url"])
+                c2.button("Copy URL", on_click=lambda: st.session_state.setdefault("clip", row["url"]))
+                c3.link_button("Site search", f'https://www.google.com/search?q=site:{row["url"].split("/")[2]}')
                 if row.get("highlight"):
                     frag = quote(str(row["highlight"]))
                     highlight_url = row["url"].split("#")[0]  # URL without fragment
                     c4.link_button("Highlight", f'{highlight_url}#:~:text={frag}')
 
                 st.markdown(f"**Tag:** `{row.get('tag_path', '')}`")
-                st.markdown(f"**Titel:** {row.get('title', '')}")
+                st.markdown(f"**Title:** {row.get('title', '')}")
                 st.code(str(row.get('published', '')), language="text")
                 st.markdown("**Highlight**")
                 st.write(row.get('highlight', ''))
                 st.markdown("**Summary**")
                 st.write(row.get('summary', ''))
         else:
-            st.info("Der aktuell gewählte Eintrag ist im Filterergebnis nicht mehr vorhanden.")
+            st.info("The selected snippet is not in the current filter result.")
     else:
-        st.info("Keine Einträge für diesen Filter.")
+        st.info("No snippets match this filter.")
 
 
 def render_new_snippet_tab(conn: sqlite3.Connection) -> None:
     """Form for adding a snippet by hand."""
-    st.subheader("Neues Snippet hinzufügen")
+    st.subheader("Add a new snippet")
     col_a, col_b = st.columns([2, 1])
     with col_a:
         url_in = st.text_input("URL")
-        title_in = st.text_input("Titel")
+        title_in = st.text_input("Title")
         published_in = st.text_input("Publication Date")
-        highlight_in = st.text_area("Markierter Text")
-        summary_in = st.text_area("Zusammenfassung (einfügen oder später automatisch) ")
+        highlight_in = st.text_area("Highlighted text")
+        summary_in = st.text_area("Summary")
 
     with col_b:
-        default_tag = st.text_input("Tag-Pfad", value=st.session_state.active_tag)
-        extra_tags = st.text_input("Zusätzliche Tags (kommagetrennt)")
-        if st.button("Speichern (manuell)", use_container_width=True):
+        default_tag = st.text_input("Tag path", value=st.session_state.active_tag)
+        extra_tags = st.text_input("Extra tags (comma-separated)")
+        if st.button("Save snippet", use_container_width=True):
             db.insert_snippet(conn, url_in, title_in, published_in, highlight_in, summary_in,
                               default_tag.strip().strip('/'), extra_tags)
-            st.success("Snippet gespeichert. Bitte aktualisieren.")
+            st.success("Snippet saved. Refresh to see it in the table.")

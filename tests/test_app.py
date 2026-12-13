@@ -43,8 +43,8 @@ class DashboardTest(support.TempDataDirTestCase):
     def test_manual_snippet_is_saved(self):
         inputs = {t.label: t for t in self.at.text_input}
         inputs["URL"].input("https://example.com/manual")
-        inputs["Titel"].input("Manual Entry")
-        self.button("Speichern (manuell)").click().run()
+        inputs["Title"].input("Manual Entry")
+        self.button("Save snippet").click().run()
         self.assertEqual(len(self.at.exception), 0)
         with sqlite3.connect(config.db_path()) as conn:
             titles = [r[0] for r in conn.execute("SELECT title FROM snippets")]

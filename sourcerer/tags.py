@@ -13,7 +13,7 @@ import pandas as pd
 from sourcerer import config
 
 #: Label used for snippets without a tag path.
-UNTAGGED = '(ohne Tag)'
+UNTAGGED = '(untagged)'
 
 TagTree = Dict[str, "TagTree"]
 
@@ -89,5 +89,5 @@ def render_tree_markdown(tree: TagTree, counts: Dict[str, int]) -> str:
 
     _rec(tree, [], 0)
     if not lines:
-        lines = ["*(noch keine Tags)*"]
+        lines = ["*(no tags yet)*"]
     return "\n".join(lines)
