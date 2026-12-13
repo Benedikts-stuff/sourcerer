@@ -4,3 +4,6 @@ __pycache__/
 .DS_Store
 identifier.sqlite
 knowledge_store/
+*.xlsx
+.pytest_cache/
+.env
