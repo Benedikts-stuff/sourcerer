@@ -120,6 +120,18 @@ class DashboardTest(support.TempDataDirTestCase):
                                "WHERE url = 'https://example.com/long'").fetchone()
         self.assertEqual(row, (200, 400, " "))
 
+    def test_detail_panel_handles_snippets_without_url(self):
+        for url in ("", "www.example.com"):
+            with self.subTest(url=url):
+                with sqlite3.connect(config.db_path()) as conn:
+                    conn.execute("DELETE FROM snippets WHERE created > '2030'")
+                    conn.execute("INSERT INTO snippets (url, title, published, highlight, summary, tag_path, tags, created) "
+                                 "VALUES (?,?,?,?,?,?,?,?)", (url, "No URL", " ", "hl", "", "", "", "2031-01-01 00:00:00"))
+                at = AppTest.from_file(support.MAIN_SCRIPT, default_timeout=60)
+                at.run()
+                self.assertEqual(len(at.exception), 0, [e.value for e in at.exception])
+                self.assertIn("**Title:** No URL", [m.value for m in at.main.markdown])
+
     def test_excel_export(self):
         self.button("Export Excel").click().run()
         self.assertTrue(os.path.isfile(config.export_path()))

@@ -7,7 +7,7 @@ labels, keys and arguments determine widget identity; keep them stable.
 
 import sqlite3
 from typing import Any, Sequence, Tuple
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import pandas as pd
 import streamlit as st
@@ -226,13 +226,17 @@ def render_detail_panel(view_df: pd.DataFrame) -> None:
             row = view_df[view_df["id"] == sel_id].iloc[0]
             title = row.get("title", "No title")
             c1, c2, c3, c4 = st.columns([0.5, 0.5, 0.5, 0.5])
+            url = str(row.get("url") or "")
+            host = urlparse(url).netloc  # '' if the capture had no (absolute) URL
             with st.expander(f"{sel_id} - {title} ", expanded=True):
-                c1.link_button("Open page", row["url"])
+                if host:
+                    c1.link_button("Open page", url)
                 c2.button("Copy URL", on_click=lambda: st.session_state.setdefault("clip", row["url"]))
-                c3.link_button("Site search", f'https://www.google.com/search?q=site:{row["url"].split("/")[2]}')
-                if row.get("highlight"):
+                if host:
+                    c3.link_button("Site search", f'https://www.google.com/search?q=site:{host}')
+                if host and row.get("highlight"):
                     frag = quote(str(row["highlight"]))
-                    highlight_url = row["url"].split("#")[0]  # URL without fragment
+                    highlight_url = url.split("#")[0]  # URL without fragment
                     c4.link_button("Highlight", f'{highlight_url}#:~:text={frag}')
 
                 st.markdown(f"**Tag:** `{row.get('tag_path', '')}`")
