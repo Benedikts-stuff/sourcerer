@@ -155,8 +155,8 @@ def render_snippet_table(conn: sqlite3.Connection, view_df: pd.DataFrame) -> Non
             "tag": st.column_config.TextColumn("Tag path"),
             "published": st.column_config.TextColumn("Publication Date"),
             "tags": st.column_config.TextColumn("Extra tags (CSV)"),
-            "highlight": st.column_config.TextColumn("Highlight"),
-            "summary": st.column_config.TextColumn("Summary"),
+            "highlight": st.column_config.TextColumn("Highlight", width="large"),
+            "summary": st.column_config.TextColumn("Summary", width="large"),
         },
         disabled=[c for c in table.columns if c not in EDITABLE_COLS],
         key="table_editor"

@@ -4,7 +4,7 @@ import unittest
 import pandas as pd
 
 import support  # noqa: F401
-from sourcerer.filters import filter_snippets, shorten
+from sourcerer.filters import filter_snippets
 
 ROWS = [
     (1, "Vector Databases", "https://example.com/a", "2025-06-12", "ANN search", "HNSW vs IVF", "Research/ML/Retrieval", "", "2025-07-01 12:00:00.000000"),
@@ -45,14 +45,6 @@ class FilterSnippetsTest(unittest.TestCase):
     def test_filters_combine(self):
         out = filter_snippets(DF, tag="Research", date_range=(dt.date(2025, 6, 20), dt.date(2025, 6, 30)), keyword="tok")
         self.assertEqual(ids(out), [4])
-
-
-class ShortenTest(unittest.TestCase):
-    def test_shorten(self):
-        self.assertEqual(shorten(None, 5), "")
-        self.assertEqual(shorten(float("nan"), 5), "")
-        self.assertEqual(shorten("abc", 5), "abc")
-        self.assertEqual(shorten("abcdefgh", 5), "abcde …")
 
 
 if __name__ == "__main__":

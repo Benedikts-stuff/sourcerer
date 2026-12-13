@@ -41,10 +41,3 @@ def filter_snippets(
         out = out[mask]
     return out
 
-
-def shorten(s: Any, n: int) -> str:
-    """``s`` as a string cut to ``n`` characters (with an ellipsis); '' for empty/NaN."""
-    if pd.isna(s) or not s:
-        return ""
-    s = str(s)
-    return s if len(s) <= n else s[:n] + " …"

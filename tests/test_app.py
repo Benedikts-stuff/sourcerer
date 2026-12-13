@@ -50,6 +50,20 @@ class DashboardTest(support.TempDataDirTestCase):
             titles = [r[0] for r in conn.execute("SELECT title FROM snippets")]
         self.assertIn("Manual Entry", titles)
 
+    def test_save_without_edits_keeps_long_text(self):
+        with sqlite3.connect(config.db_path()) as conn:
+            conn.execute("INSERT INTO snippets (url, title, published, highlight, summary, tag_path, tags, created) "
+                         "VALUES (?,?,?,?,?,?,?,?)",
+                         ("https://example.com/long", "Long", " ", "H" * 200, "S" * 400, "Long/Test", "",
+                          "2025-01-01 00:00:00.000001"))
+        self.at.run()
+        self.button(":floppy_disk: Save").click().run()
+        self.assertEqual([t.value for t in self.at.toast], ["No changes detected."])
+        with sqlite3.connect(config.db_path()) as conn:
+            row = conn.execute("SELECT length(highlight), length(summary), published FROM snippets "
+                               "WHERE url = 'https://example.com/long'").fetchone()
+        self.assertEqual(row, (200, 400, " "))
+
     def test_excel_export(self):
         self.button("Export Excel").click().run()
         self.assertTrue(os.path.isfile(config.export_path()))
