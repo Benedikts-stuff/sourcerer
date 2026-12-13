@@ -146,6 +146,28 @@ class WindowsUrlTest(unittest.TestCase):
 
 @unittest.skipIf(capture is None, "capture module needs a desktop session")
 class NotifyTest(unittest.TestCase):
+    def test_macos_passes_text_as_arguments(self):
+        with mock.patch.object(capture.sys, "platform", "darwin"), \
+                mock.patch.object(capture.subprocess, "run") as run:
+            capture.notify("Snippet Listener", 'He said "hi" \\ bye')
+        args = run.call_args.args[0]
+        self.assertEqual(args[0], "osascript")
+        self.assertEqual(args[-2:], ["Snippet Listener", 'He said "hi" \\ bye'])
+        self.assertFalse(any('"hi"' in a for a in args[:-2]))
+
+    def test_saved_notification_has_no_emoji_shortcode(self):
+        notified = []
+        with mock.patch.object(capture, "notify", side_effect=lambda a, b: notified.append(b)), \
+                mock.patch.object(capture, "extract_published", return_value=(None, 0.0, [])), \
+                mock.patch.object(capture, "fetch_full_text", return_value=""), \
+                mock.patch.object(capture, "extract_title_from_url", return_value="T"), \
+                mock.patch.object(capture.db, "connect"), mock.patch.object(capture.db, "insert_snippet"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            capture.start_worker()
+            capture.task_q.put({"url": "https://example.org/a", "highlight": "hl", "tag": ""})
+            capture.task_q.join()
+        self.assertEqual(notified, ["Snippet saved"])
+
     def test_windows_falls_back_to_beep_and_print(self):
         winsound = mock.Mock()
         with mock.patch.object(capture.sys, "platform", "win32"), \

@@ -101,14 +101,19 @@ def get_active_url() -> str:
         return url
 
 
+_MACOS_NOTIFY_SCRIPT = [
+    "-e", "on run argv",
+    "-e", "display notification (item 2 of argv) with title (item 1 of argv)",
+    "-e", "end run",
+]
+
+
 def notify(title: str, text: str) -> None:
     """Show a desktop notification (falls back to printing)."""
     system = sys.platform
     if system == "darwin":
-        subprocess.run([
-            "osascript", "-e",
-            f'display notification "{text}" with title "{title}"'
-        ])
+        # Title and text are passed as arguments, so quotes need no escaping.
+        subprocess.run(["osascript", *_MACOS_NOTIFY_SCRIPT, title, text])
     elif system.startswith("win"):
         try:
             from winotify import Notification, audio
@@ -158,7 +163,7 @@ def worker() -> None:
             summary = summarize_safely(llm_input) if (summaries_enabled() and llm_input) else ""
             with closing(db.connect()) as conn:
                 db.insert_snippet(conn, url, title, published, highlight, summary, tag, "")
-            notify("Snippet Listener", "Snippet saved :white_check_mark:")
+            notify("Snippet Listener", "Snippet saved")
         except Exception as e:
             print(f"[WORKER ERROR] {e!r}")
         finally:
