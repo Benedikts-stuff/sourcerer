@@ -59,6 +59,34 @@ class DashboardTest(support.TempDataDirTestCase):
         self.assertEqual(len(self.at.exception), 0)
         self.assertEqual(self.metrics()["Snippets"], "0")
 
+    def set_new_active_path(self, path):
+        self.at.sidebar.text_input[0].input(path).run()
+        self.button("➕ Set active tag to new path").click().run()
+
+    def active_tag_file(self):
+        with open(config.active_tag_file()) as f:
+            return json.load(f)["active_tag"]
+
+    def test_new_active_path_survives_further_interaction(self):
+        self.set_new_active_path("New/Path/")
+        self.assertEqual(self.active_tag_file(), "New/Path")
+        self.at.text_input[0].input("anything").run()
+        self.assertEqual(self.active_tag_file(), "New/Path")
+        self.assertEqual(self.at.sidebar.selectbox[0].value, "New/Path")
+        self.at.sidebar.selectbox[0].select("Research").run()
+        self.assertEqual(self.active_tag_file(), "Research")
+
+    def test_manual_tag_path_input_is_kept(self):
+        self.set_new_active_path("New/Path")
+        inputs = {t.label: t for t in self.at.text_input}
+        self.assertEqual(inputs["Tag path"].value, "New/Path")
+        inputs["URL"].input("https://example.com/manual")
+        inputs["Tag path"].input("/Manual/Tag/")
+        self.button("Save snippet").click().run()
+        with sqlite3.connect(config.db_path()) as conn:
+            tag = conn.execute("SELECT tag_path FROM snippets WHERE url = 'https://example.com/manual'").fetchone()[0]
+        self.assertEqual(tag, "Manual/Tag")
+
     def test_metrics_follow_keyword(self):
         self.at.text_input[0].input("sqlite").run()
         self.assertEqual(self.metrics()["Snippets"], "1")

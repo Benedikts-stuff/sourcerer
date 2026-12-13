@@ -78,24 +78,33 @@ def render_sidebar(df_all: pd.DataFrame) -> None:
             counts = tags.collect_path_counts(df_all)
             st.markdown(tags.render_tree_markdown(tree, counts))
 
-        all_paths = tags.list_all_paths(tree)
-
-        active = st.selectbox(
-            "Active tag",
-            options=[ALL_TAGS] + ([tags.UNTAGGED] if tags.UNTAGGED in counts else []) + all_paths,
-            index=0,
-        )
-        st.session_state.untagged_only = active == tags.UNTAGGED
-        st.session_state.active_tag = '' if active in (ALL_TAGS, tags.UNTAGGED) else active
-
-        tags.save_active_tag(st.session_state.active_tag or "")
+        # Paths set via "new path" are kept selectable until they appear in the data.
+        custom_paths = st.session_state.setdefault("custom_tag_paths", [])
+        options = ([ALL_TAGS] + ([tags.UNTAGGED] if tags.UNTAGGED in counts else [])
+                   + sorted(set(tags.list_all_paths(tree)) | set(custom_paths)))
+        # The current choice is passed as the default index, so it survives reruns.
+        choice = st.session_state.get("tag_choice", ALL_TAGS)
+        if choice not in options:
+            choice = ALL_TAGS
+        active = st.selectbox("Active tag", options=options, index=options.index(choice))
+        set_active_tag_choice(active)
 
         st.caption("Optional: set a new path")
         new_tag_path = st.text_input("e.g. Strategy/AI/Healthcare")
         if st.button("➕ Set active tag to new path", use_container_width=True) and new_tag_path.strip():
-            st.session_state.active_tag = new_tag_path.strip().strip('/')
+            path = new_tag_path.strip().strip('/')
+            if path not in custom_paths:
+                custom_paths.append(path)
+            set_active_tag_choice(path)
             st.success(f"Active tag is now: {st.session_state.active_tag}")
-            tags.save_active_tag(st.session_state.active_tag or "")
+
+
+def set_active_tag_choice(choice: str) -> None:
+    """Remember the sidebar choice, derive the tag filter and persist the active tag."""
+    st.session_state.tag_choice = choice
+    st.session_state.untagged_only = choice == tags.UNTAGGED
+    st.session_state.active_tag = '' if choice in (ALL_TAGS, tags.UNTAGGED) else choice
+    tags.save_active_tag(st.session_state.active_tag)
 
 
 def render_browse_tab(conn: sqlite3.Connection, df_all: pd.DataFrame, metrics_area: Any) -> None:
