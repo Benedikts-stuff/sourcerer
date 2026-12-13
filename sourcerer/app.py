@@ -31,11 +31,9 @@ def main() -> None:
     conn = db.connect()
     df_all = db.load_snippets(conn)
 
-    # Metrics use the filter values from session state.
-    date_range = st.session_state.get("date_range", [])
-    keyword = st.session_state.get("keyword", "")
-    view_df = filter_snippets(df_all, st.session_state.active_tag, date_range, keyword)
-    render_metrics(view_df, date_range)
+    # The metrics are shown above the tabs but filled in once the sidebar and the
+    # filter bar have been rendered, so they always reflect the current filters.
+    metrics_area = st.container()
 
     tab_browse, tab_new = st.tabs(["Browse", "Add Snippet"])
 
@@ -46,7 +44,7 @@ def main() -> None:
     render_sidebar(df_all)
 
     with tab_browse:
-        render_browse_tab(conn, df_all, view_df)
+        render_browse_tab(conn, df_all, metrics_area)
 
     with tab_new:
         render_new_snippet_tab(conn)
@@ -98,12 +96,17 @@ def render_sidebar(df_all: pd.DataFrame) -> None:
             tags.save_active_tag(st.session_state.active_tag or "")
 
 
-def render_browse_tab(conn: sqlite3.Connection, df_all: pd.DataFrame, view_df: pd.DataFrame) -> None:
-    """Filter bar, editable table with save/delete, and the detail panel."""
+def render_browse_tab(conn: sqlite3.Connection, df_all: pd.DataFrame, metrics_area: Any) -> None:
+    """Filter bar, editable table with save/delete, and the detail panel.
+
+    Also fills ``metrics_area`` with the metrics of the filtered snippets.
+    """
     left, right = st.columns([2, 1], gap="large")
     with left:
         keyword, date_range = render_filter_bar(df_all)
-        view_df = filter_snippets(view_df, st.session_state.active_tag, date_range, keyword)
+        view_df = filter_snippets(df_all, st.session_state.active_tag, date_range, keyword)
+        with metrics_area:
+            render_metrics(view_df, date_range)
         render_snippet_table(conn, view_df)
 
     with right:

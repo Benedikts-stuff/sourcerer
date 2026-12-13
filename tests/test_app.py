@@ -40,6 +40,20 @@ class DashboardTest(support.TempDataDirTestCase):
         self.at.text_input[0].input("sqlite").run()
         self.assertEqual(self.table_ids(), [3])
 
+    def test_metrics_follow_tag_selection_immediately(self):
+        self.at.sidebar.selectbox[0].select("Research/ML").run()
+        self.assertEqual(self.metrics()["Snippets"], "2")
+        self.assertEqual(sorted(self.table_ids()), [1, 4])
+
+    def test_metrics_follow_keyword(self):
+        self.at.text_input[0].input("sqlite").run()
+        self.assertEqual(self.metrics()["Snippets"], "1")
+
+    def test_metrics_follow_date_range(self):
+        import datetime as dt
+        self.at.date_input[0].set_value((dt.date(2025, 6, 25), dt.date(2025, 7, 1))).run()
+        self.assertEqual(self.metrics()["Snippets (2025-06-25–2025-07-01)"], "3")
+
     def test_manual_snippet_is_saved(self):
         inputs = {t.label: t for t in self.at.text_input}
         inputs["URL"].input("https://example.com/manual")
